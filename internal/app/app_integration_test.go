@@ -1,0 +1,276 @@
+package app
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
+	repo, remote, bin := setupFixture(t)
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(oldWD)
+	oldPath := os.Getenv("PATH")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+oldPath)
+	logPath := filepath.Join(t.TempDir(), "gh.log")
+	t.Setenv("GH_LOG", logPath)
+
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "base\nchanged\n")
+	writeFile(t, filepath.Join(repo, "untracked.txt"), "new file\n")
+	if _, err := runGit(repo, "add", "tracked.txt"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "base\nchanged again\n")
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err = a.Run(context.Background(), Options{Yes: true, Remote: "origin"})
+	if err != nil {
+		t.Fatalf("Run() error: %v\n%s", err, output.String())
+	}
+
+	branch, err := runGit(repo, "branch", "--show-current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(branch) != "kamikaze/add-kamikaze-workflow" {
+		t.Fatalf("unexpected branch: %q", branch)
+	}
+	subject, err := runGit(repo, "log", "-1", "--format=%s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(subject) != "feat(app): add kamikaze workflow" {
+		t.Fatalf("unexpected commit subject: %q", subject)
+	}
+	if _, err := runGit(repo, "show", "HEAD:untracked.txt"); err != nil {
+		t.Fatalf("untracked file was not committed: %v", err)
+	}
+	remoteBranchCmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/add-kamikaze-workflow")
+	remoteBranchBytes, err := remoteBranchCmd.CombinedOutput()
+	remoteBranch := string(remoteBranchBytes)
+	if err != nil {
+		t.Fatalf("inspect bare remote branches: %v\n%s", err, remoteBranch)
+	}
+	if strings.TrimSpace(remoteBranch) == "" {
+		t.Fatal("new branch was not pushed")
+	}
+
+	calls, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCalls := string(calls)
+	if !strings.Contains(gotCalls, "pr create --fill-verbose --base main") {
+		t.Fatalf("PR was not created with autofill: %s", gotCalls)
+	}
+	if !strings.Contains(gotCalls, "--squash --auto --delete-branch") {
+		t.Fatalf("squash auto-merge was not requested: %s", gotCalls)
+	}
+	if !strings.Contains(output.String(), "https://github.com/acme/demo/pull/42") {
+		t.Fatalf("PR URL missing from output: %s", output.String())
+	}
+}
+
+func TestDryRunDoesNotChangeRepositoryOrIndex(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(oldWD)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "staged change\n")
+	if _, err := runGit(repo, "add", "tracked.txt"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "staged plus unstaged change\n")
+	writeFile(t, filepath.Join(repo, "pending.txt"), "pending\n")
+	before, err := runGit(repo, "status", "--porcelain")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	if err := a.Run(context.Background(), Options{DryRun: true, Remote: "origin"}); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	after, err := runGit(repo, "status", "--porcelain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before != after {
+		t.Fatalf("dry-run changed Git state:\nbefore: %q\nafter:  %q", before, after)
+	}
+	branch, err := runGit(repo, "branch", "--show-current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(branch) != "main" {
+		t.Fatalf("dry-run changed branch to %q", branch)
+	}
+}
+
+func TestRunReportsAutoMergeFailureWithoutLosingPR(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(oldWD)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	logPath := filepath.Join(t.TempDir(), "gh.log")
+	t.Setenv("GH_LOG", logPath)
+	t.Setenv("GH_FAIL_MERGE", "1")
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "updated\n")
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err = a.Run(context.Background(), Options{Yes: true, Remote: "origin"})
+	if err == nil || !strings.Contains(err.Error(), "https://github.com/acme/demo/pull/42") {
+		t.Fatalf("expected merge failure to preserve and report PR URL, got %v", err)
+	}
+	if _, err := runGit(repo, "rev-parse", "--verify", "HEAD"); err != nil {
+		t.Fatalf("local commit was lost: %v", err)
+	}
+	log, readErr := os.ReadFile(logPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !strings.Contains(string(log), "pr create --fill-verbose --base main") {
+		t.Fatalf("PR creation was not attempted: %s", log)
+	}
+	if !strings.Contains(string(log), "pr merge https://github.com/acme/demo/pull/42 --squash --auto --delete-branch") {
+		t.Fatalf("merge setup was not attempted: %s", log)
+	}
+}
+
+func TestManualMessageDoesNotRequireClaude(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(oldWD)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	logPath := filepath.Join(t.TempDir(), "gh.log")
+	t.Setenv("GH_LOG", logPath)
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "manual message path\n")
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err = a.Run(context.Background(), Options{Yes: true, Remote: "origin", Message: "fix(cli): support manual commit messages", NoAutoMerge: true})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	subject, err := runGit(repo, "log", "-1", "--format=%s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(subject) != "fix(cli): support manual commit messages" {
+		t.Fatalf("unexpected subject: %q", subject)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "pr merge") {
+		t.Fatalf("auto-merge should not be requested: %s", log)
+	}
+}
+
+func setupFixture(t *testing.T) (repo, remote, bin string) {
+	t.Helper()
+	root := t.TempDir()
+	repo = filepath.Join(root, "repo")
+	remote = filepath.Join(root, "remote.git")
+	bin = filepath.Join(root, "bin")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "init", "-b", "main")
+	mustGit(t, repo, "config", "user.name", "Kamikaze Test")
+	mustGit(t, repo, "config", "user.email", "kamikaze@example.invalid")
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "base\n")
+	mustGit(t, repo, "add", "tracked.txt")
+	mustGit(t, repo, "commit", "-m", "chore: initial fixture")
+	mustGit(t, root, "init", "--bare", remote)
+	mustGit(t, repo, "remote", "add", "origin", remote)
+	mustGit(t, repo, "push", "-u", "origin", "main")
+	mustGit(t, repo, "remote", "set-head", "origin", "main")
+
+	writeFile(t, filepath.Join(bin, "gh"), `#!/bin/sh
+printf '%s\n' "$*" >> "$GH_LOG"
+case "$1 $2" in
+  "auth status") echo "Logged in" ;;
+  "pr create") echo "https://github.com/acme/demo/pull/42" ;;
+  "pr merge")
+    if [ "${GH_FAIL_MERGE:-}" = "1" ]; then echo "simulated merge setup failure" >&2; exit 1; fi
+    echo "Auto-merge enabled" ;;
+  *) echo "unexpected gh args: $*" >&2; exit 2 ;;
+esac
+`)
+	writeFile(t, filepath.Join(bin, "claude"), `#!/bin/sh
+cat >/dev/null
+printf 'feat(app): add kamikaze workflow\n\nAutomate the local changes to pull request flow.\n'
+`)
+	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(bin, "claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return repo, remote, bin
+}
+
+func mustGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := runGit(dir, args...)
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func runGit(dir string, args ...string) (string, error) {
+	cmdArgs := args
+	if len(args) > 0 && args[0] == "--git-dir" {
+		cmdArgs = args
+	}
+	cmd := exec.Command("git", cmdArgs...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
