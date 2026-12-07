@@ -1,0 +1,302 @@
+// Package app implements the guarded Git-to-pull-request workflow.
+package app
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// Options controls one complete working-tree-to-pull-request run.
+type Options struct {
+	Message     string
+	Branch      string
+	Base        string
+	Remote      string
+	DryRun      bool
+	Yes         bool
+	NoAutoMerge bool
+	Draft       bool
+	KeepBranch  bool
+	Version     bool
+}
+
+// App executes the workflow using the current working directory and local CLIs.
+type App struct {
+	In  io.Reader
+	Out io.Writer
+}
+
+// New returns an App connected to the process standard streams.
+func New() *App { return &App{In: os.Stdin, Out: os.Stdout} }
+
+// Run plans, confirms, and executes a single working-tree-to-PR transaction.
+func (a *App) Run(ctx context.Context, opts Options) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("get working directory: %w", err)
+	}
+	root, err := gitOutput(ctx, cwd, nil, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return errors.New("not inside a Git repository")
+	}
+	root = strings.TrimSpace(root)
+	if opts.Draft && !opts.NoAutoMerge {
+		return errors.New("--draft cannot be combined with automatic merge; use --draft --no-auto-merge")
+	}
+
+	if _, err := exec.LookPath("gh"); err != nil {
+		return errors.New("GitHub CLI (gh) is required and must be on PATH")
+	}
+	if _, err := ghOutput(ctx, cwd, "auth", "status"); err != nil {
+		return fmt.Errorf("GitHub CLI is not authenticated; run `gh auth login` first: %w", err)
+	}
+	if _, err := gitOutput(ctx, root, nil, "rev-parse", "--verify", "HEAD"); err != nil {
+		return errors.New("repository has no commits yet; create the initial commit first")
+	}
+	if err := ensureNoOperationInProgress(ctx, root); err != nil {
+		return err
+	}
+	unmerged, err := gitOutput(ctx, root, nil, "ls-files", "-u")
+	if err != nil {
+		return fmt.Errorf("check for unresolved index entries: %w", err)
+	}
+	if strings.TrimSpace(unmerged) != "" {
+		return errors.New("the index contains unresolved merge conflicts; resolve them before running gh kamikaze")
+	}
+	branchNow, err := gitOutput(ctx, root, nil, "branch", "--show-current")
+	if err != nil || strings.TrimSpace(branchNow) == "" {
+		return errors.New("cannot determine the current branch (detached HEAD is not supported)")
+	}
+	branchNow = strings.TrimSpace(branchNow)
+	if opts.Remote == "" {
+		opts.Remote = "origin"
+	}
+	remoteNames, err := gitOutput(ctx, root, nil, "remote")
+	if err != nil {
+		return fmt.Errorf("list Git remotes: %w", err)
+	}
+	remoteFound := false
+	for _, name := range strings.Split(strings.TrimSpace(remoteNames), "\n") {
+		if name == opts.Remote {
+			remoteFound = true
+			break
+		}
+	}
+	if !remoteFound {
+		return fmt.Errorf("remote %q is unavailable; choose one of: %s", opts.Remote, strings.ReplaceAll(strings.TrimSpace(remoteNames), "\n", ", "))
+	}
+	if _, err := gitOutput(ctx, root, nil, "remote", "get-url", opts.Remote); err != nil {
+		return fmt.Errorf("remote %q has no usable URL: %w", opts.Remote, err)
+	}
+	base := strings.TrimSpace(opts.Base)
+	if base == "" {
+		base, err = detectBase(ctx, root, opts.Remote)
+		if err != nil {
+			return err
+		}
+	}
+	if base == "" {
+		return errors.New("could not determine the PR base branch; pass --base")
+	}
+	if _, err := gitOutput(ctx, root, nil, "check-ref-format", "--branch", base); err != nil {
+		return fmt.Errorf("invalid PR base branch %q: %w", base, err)
+	}
+	baseRef := "refs/heads/" + base
+	baseCheck := exec.CommandContext(ctx, "git", "-C", root, "ls-remote", "--heads", opts.Remote, baseRef)
+	baseOut, baseErr := baseCheck.CombinedOutput()
+	if baseErr != nil {
+		return fmt.Errorf("check PR base branch %q on remote %q: %w: %s", base, opts.Remote, baseErr, strings.TrimSpace(string(baseOut)))
+	}
+	remoteBaseFields := strings.Fields(string(baseOut))
+	if len(remoteBaseFields) == 0 {
+		return fmt.Errorf("PR base branch %q does not exist on remote %q", base, opts.Remote)
+	}
+	localCommitsAhead := 0
+	if opts.Base == "" {
+		trackingBase := "refs/remotes/" + opts.Remote + "/" + base
+		localBaseSHA, refErr := gitOutput(ctx, root, nil, "rev-parse", "--verify", trackingBase)
+		if refErr != nil {
+			return fmt.Errorf("remote-tracking branch %s/%s is missing; run `git fetch %s %s` before gh kamikaze", opts.Remote, base, opts.Remote, base)
+		}
+		if strings.TrimSpace(localBaseSHA) != remoteBaseFields[0] {
+			return fmt.Errorf("remote-tracking branch %s/%s is stale; run `git fetch %s %s` before gh kamikaze", opts.Remote, base, opts.Remote, base)
+		}
+		ahead, countErr := gitOutput(ctx, root, nil, "rev-list", "--count", trackingBase+"..HEAD")
+		if countErr != nil {
+			return fmt.Errorf("compare current branch with default branch: %w", countErr)
+		}
+		localCommitsAhead = parseCount(ahead)
+		behind := 0
+		if branchNow == base {
+			behindOut, behindErr := gitOutput(ctx, root, nil, "rev-list", "--count", "HEAD.."+trackingBase)
+			if behindErr != nil {
+				return fmt.Errorf("compare local default branch with remote: %w", behindErr)
+			}
+			behind = parseCount(behindOut)
+		}
+		if behind > 0 {
+			return fmt.Errorf("local base branch %q is %d commit(s) behind %s; update it with `git pull --ff-only` first", base, behind, opts.Remote)
+		}
+		if branchNow != base && localCommitsAhead > 0 {
+			return fmt.Errorf("current branch %q contains %d commit(s) not in default branch %q; run from %q or explicitly pass --base to confirm an intentional stacked PR", branchNow, localCommitsAhead, base, base)
+		}
+	}
+
+	// Build a temporary index from HEAD so --dry-run and commit-message generation
+	// include staged, unstaged, and untracked files without touching the user's index.
+	tmpIndex, err := os.CreateTemp("", "gh-kamikaze-index-*")
+	if err != nil {
+		return fmt.Errorf("create temporary index: %w", err)
+	}
+	indexPath := tmpIndex.Name()
+	_ = tmpIndex.Close()
+	_ = os.Remove(indexPath)
+	defer os.Remove(indexPath)
+	indexEnv := map[string]string{"GIT_INDEX_FILE": indexPath}
+	if _, err := gitOutput(ctx, root, indexEnv, "read-tree", "HEAD"); err != nil {
+		return fmt.Errorf("prepare temporary index: %w", err)
+	}
+	if _, err := gitOutput(ctx, root, indexEnv, "add", "-A"); err != nil {
+		return fmt.Errorf("stage snapshot: %w", err)
+	}
+	diff, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3")
+	if err != nil {
+		return fmt.Errorf("read changes: %w", err)
+	}
+	if strings.TrimSpace(diff) == "" {
+		return errors.New("working tree has no changes to commit")
+	}
+	if len(diff) > maxPromptDiff && opts.Message == "" {
+		return fmt.Errorf("diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(diff))
+	}
+
+	message := strings.TrimSpace(opts.Message)
+	if message == "" {
+		message, err = generateCommitMessage(ctx, diff)
+		if err != nil {
+			return err
+		}
+	}
+	message, err = validateCommitMessage(message)
+	if err != nil {
+		return err
+	}
+
+	branch := strings.TrimSpace(opts.Branch)
+	if branch == "" {
+		branch = "kamikaze/" + slugFromSubject(firstLine(message))
+	}
+	if err := validateBranch(branch); err != nil {
+		return err
+	}
+	if _, err := gitOutput(ctx, root, nil, "check-ref-format", "--branch", branch); err != nil {
+		return fmt.Errorf("invalid Git branch name %q: %w", branch, err)
+	}
+	if branch == branchNow {
+		return errors.New("target branch is already checked out; choose a different --branch")
+	}
+	cmdBranch := exec.CommandContext(ctx, "git", "-C", root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	if err := cmdBranch.Run(); err == nil {
+		return fmt.Errorf("local branch %q already exists; choose --branch explicitly", branch)
+	}
+	remoteRef := "refs/heads/" + branch
+	ls := exec.CommandContext(ctx, "git", "-C", root, "ls-remote", "--heads", opts.Remote, remoteRef)
+	remoteOut, remoteErr := ls.CombinedOutput()
+	if remoteErr != nil {
+		return fmt.Errorf("check remote branch %q: %w: %s", branch, remoteErr, strings.TrimSpace(string(remoteOut)))
+	}
+	if len(bytes.TrimSpace(remoteOut)) > 0 {
+		return fmt.Errorf("remote branch %q already exists; choose --branch explicitly", branch)
+	}
+
+	if opts.DryRun {
+		fmt.Fprintf(a.Out, "Dry run — no repository changes made\n\nBase:   %s\nRemote: %s\nBranch: %s\n\nCommit:\n%s\n\nChanges:\n", base, opts.Remote, branch, message)
+		stat, _ := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--stat")
+		fmt.Fprintln(a.Out, stat)
+		if !opts.NoAutoMerge {
+			fmt.Fprintln(a.Out, "PR: create with --fill-verbose; enable squash auto-merge")
+		} else {
+			fmt.Fprintln(a.Out, "PR: create with --fill-verbose; leave open")
+		}
+		return nil
+	}
+
+	fmt.Fprintf(a.Out, "Repository: %s\nBase:       %s\nBranch:     %s\nRemote:     %s\n", root, base, branch, opts.Remote)
+	if localCommitsAhead > 0 {
+		fmt.Fprintf(a.Out, "Existing commits included: %d\n", localCommitsAhead)
+	}
+	fmt.Fprintf(a.Out, "\nCommit:\n%s\n\n", message)
+	if !opts.Yes {
+		if !isTerminal(os.Stdin) {
+			return errors.New("confirmation required in non-interactive mode; review with --dry-run, then rerun with --yes")
+		}
+		fmt.Fprint(a.Out, "Proceed with commit, push, PR creation and auto-merge setup? [y/N] ")
+		line, readErr := bufio.NewReader(a.In).ReadString('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return fmt.Errorf("read confirmation: %w", readErr)
+		}
+		if !strings.EqualFold(strings.TrimSpace(line), "y") && !strings.EqualFold(strings.TrimSpace(line), "yes") {
+			return errors.New("cancelled; no repository changes made")
+		}
+	}
+
+	// From here on each successful side effect is reported. Existing work is never
+	// reset or discarded; failures leave the current state recoverable.
+	if _, err := gitOutput(ctx, root, nil, "switch", "-c", branch); err != nil {
+		return fmt.Errorf("create branch (your changes remain on %s): %w", branchNow, err)
+	}
+	if _, err := gitOutput(ctx, root, nil, "add", "-A"); err != nil {
+		return fmt.Errorf("stage changes on %s: %w", branch, err)
+	}
+	actualDiff, err := gitOutput(ctx, root, nil, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3")
+	if err != nil {
+		return fmt.Errorf("verify staged snapshot on %s: %w", branch, err)
+	}
+	if actualDiff != diff {
+		return fmt.Errorf("working tree changed after the plan was generated; changes are preserved on %s but no commit was made. Review and rerun", branch)
+	}
+	if _, err := gitOutputWithInput(ctx, root, nil, message+"\n", "commit", "-F", "-"); err != nil {
+		return fmt.Errorf("commit failed on %s (changes remain in the working tree/index): %w", branch, err)
+	}
+	fmt.Fprintf(a.Out, "✓ Committed on %s\n", branch)
+
+	if _, err := gitOutput(ctx, root, nil, "push", "-u", opts.Remote, branch); err != nil {
+		return fmt.Errorf("push failed; local commit is preserved on %s: %w", branch, err)
+	}
+	fmt.Fprintf(a.Out, "✓ Pushed %s/%s\n", opts.Remote, branch)
+
+	prArgs := []string{"pr", "create", "--fill-verbose", "--base", base}
+	if opts.Draft {
+		prArgs = append(prArgs, "--draft")
+	}
+	prURL, err := ghOutput(ctx, root, prArgs...)
+	if err != nil {
+		return fmt.Errorf("PR creation failed; branch %s is pushed and ready to retry: %w", branch, err)
+	}
+	prURL = findURL(prURL)
+	if prURL == "" {
+		return fmt.Errorf("PR creation returned no URL; branch %s is pushed; inspect with gh pr status", branch)
+	}
+	fmt.Fprintf(a.Out, "✓ Pull request: %s\n", prURL)
+
+	if opts.NoAutoMerge {
+		fmt.Fprintln(a.Out, "Auto-merge not requested; pull request left open.")
+		return nil
+	}
+	mergeArgs := []string{"pr", "merge", prURL, "--squash", "--auto"}
+	if !opts.KeepBranch {
+		mergeArgs = append(mergeArgs, "--delete-branch")
+	}
+	if _, err := ghOutput(ctx, root, mergeArgs...); err != nil {
+		return fmt.Errorf("PR exists (%s), but enabling squash auto-merge failed: %w", prURL, err)
+	}
+	fmt.Fprintf(a.Out, "✓ Squash auto-merge enabled. GitHub will merge when required checks and reviews pass.\n%s\n", prURL)
+	return nil
+}
