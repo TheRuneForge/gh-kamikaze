@@ -41,7 +41,7 @@ fi
   echo
   echo "Tool versions"
   echo "-------------"
-  for tool in go git gh node npm python3 make gcc; do
+  for tool in go git gh make gcc; do
     if command -v "$tool" >/dev/null 2>&1; then
       printf '\n$ %s --version\n' "$tool"
       "$tool" --version 2>&1 | head -n 2 || true
