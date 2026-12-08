@@ -131,6 +131,10 @@ The extension does not hide partial progress:
 
 `--fill-verbose` uses the commit subject as the PR title and the commit message/body as the PR description. It does not generate a second, independent AI summary. This keeps the commit and PR narratives aligned. Repository-specific PR templates are not currently merged into the generated description.
 
+## Release environment record
+
+Every CI run uploads an `environment-record` artifact containing the runner image, operating system, tool versions, Git commit and installed Debian package inventory. The release workflow attaches the same `release-environment.txt` record to each published GitHub Release. See [Release and build records](docs/RELEASES.md) for the contents and retention details.
+
 ## Development
 
 ```sh
