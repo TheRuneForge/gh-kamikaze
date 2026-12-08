@@ -17,6 +17,7 @@ const maxPromptDiff = 250 * 1024
 var conventionalSubject = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-z0-9._/-]+\))?!?: .{1,72}$`)
 var invalidBranchChars = regexp.MustCompile(`[^a-z0-9_/-]+`)
 var repeatedSeparators = regexp.MustCompile(`[-/._]{2,}`)
+var invalidScopeChars = regexp.MustCompile(`[^a-z0-9._/-]+`)
 
 // generateLocalCommitMessage creates a conservative Conventional Commit
 // subject from changed file paths. It is deterministic and works offline.
@@ -43,18 +44,10 @@ func generateLocalCommitMessage(diff string) (string, error) {
 	return subject, nil
 }
 
-func changedPaths(diff string) []string {
+func changedPaths(records string) []string {
 	seen := make(map[string]bool)
 	var paths []string
-	for _, line := range strings.Split(diff, "\n") {
-		if !strings.HasPrefix(line, "diff --git ") {
-			continue
-		}
-		_, after, ok := strings.Cut(line, " b/")
-		if !ok {
-			continue
-		}
-		file := strings.TrimSpace(after)
+	for _, file := range strings.Split(records, "\x00") {
 		if file != "" && !seen[file] {
 			seen[file] = true
 			paths = append(paths, file)
@@ -102,8 +95,10 @@ func commonScope(paths []string) string {
 			return ""
 		}
 	}
-	scope := path.Base(dir)
-	if len(scope) > 20 {
+	scope := strings.ToLower(path.Base(dir))
+	scope = invalidScopeChars.ReplaceAllString(scope, "-")
+	scope = strings.Trim(scope, "-._/")
+	if scope == "" || len(scope) > 20 {
 		return ""
 	}
 	return scope

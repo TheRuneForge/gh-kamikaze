@@ -171,6 +171,10 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("read changes: %w", err)
 	}
+	changedPathRecords, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--name-only", "-z")
+	if err != nil {
+		return fmt.Errorf("read changed file paths: %w", err)
+	}
 	if strings.TrimSpace(diff) == "" {
 		return errors.New("working tree has no changes to commit")
 	}
@@ -183,7 +187,7 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 		if opts.AI {
 			message, err = generateAICommitMessage(ctx, diff)
 		} else {
-			message, err = generateLocalCommitMessage(diff)
+			message, err = generateLocalCommitMessage(changedPathRecords)
 		}
 		if err != nil {
 			return err

@@ -57,29 +57,20 @@ func TestValidateBranch(t *testing.T) {
 
 func TestGenerateLocalCommitMessage(t *testing.T) {
 	tests := []struct {
-		name string
-		diff string
-		want string
+		name  string
+		paths []string
+		want  string
 	}{
-		{
-			name: "two root files",
-			diff: "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1 @@\n-base\n+changed\ndiff --git a/untracked.txt b/untracked.txt\nnew file mode 100644\n",
-			want: "chore: update tracked.txt and untracked.txt",
-		},
-		{
-			name: "workflow change",
-			diff: "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n",
-			want: "ci(workflows): update ci.yml",
-		},
-		{
-			name: "documentation change",
-			diff: "diff --git a/docs/guide.md b/docs/guide.md\n",
-			want: "docs(docs): update guide.md",
-		},
+		{name: "two root files", paths: []string{"tracked.txt", "untracked.txt"}, want: "chore: update tracked.txt and untracked.txt"},
+		{name: "workflow change", paths: []string{".github/workflows/ci.yml"}, want: "ci(workflows): update ci.yml"},
+		{name: "documentation change", paths: []string{"docs/guide.md"}, want: "docs(docs): update guide.md"},
+		{name: "spaces and non-ascii path", paths: []string{"café files/guide with spaces.md"}, want: "docs(caf-files): update guide with spaces.md"},
+		{name: "uppercase scope normalized", paths: []string{"src/Button/index.ts"}, want: "chore(button): update index.ts"},
+		{name: "bracketed scope normalized", paths: []string{"app/[slug]/page.ts"}, want: "chore(slug): update page.ts"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := generateLocalCommitMessage(tt.diff)
+			got, err := generateLocalCommitMessage(strings.Join(tt.paths, "\x00"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,8 +84,8 @@ func TestGenerateLocalCommitMessage(t *testing.T) {
 	}
 }
 
-func TestGenerateLocalCommitMessageRejectsUnrecognizedDiff(t *testing.T) {
-	if _, err := generateLocalCommitMessage("not a git diff"); err == nil {
-		t.Fatal("expected an error for a diff without file headers")
+func TestGenerateLocalCommitMessageRejectsEmptyPaths(t *testing.T) {
+	if _, err := generateLocalCommitMessage(""); err == nil {
+		t.Fatal("expected an error for an empty changed-path list")
 	}
 }
