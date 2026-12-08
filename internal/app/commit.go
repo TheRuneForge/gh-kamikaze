@@ -18,6 +18,26 @@ var conventionalSubject = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-z0-9._/-]+\)
 var invalidBranchChars = regexp.MustCompile(`[^a-z0-9_/-]+`)
 var repeatedSeparators = regexp.MustCompile(`[-/._]{2,}`)
 var invalidScopeChars = regexp.MustCompile(`[^a-z0-9._/-]+`)
+var conventionalScope = regexp.MustCompile(`^[a-z0-9._/-]+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const maxPromptDiff = 250 * 1024
+
+var conventionalSubject = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-z0-9._/-]+\))?!?: .{1,72}$`)
+var invalidBranchChars = regexp.MustCompile(`[^a-z0-9_/-]+`)
+var repeatedSeparators = regexp.MustCompile(`[-/._]{2,}`)
+)
 
 // generateLocalCommitMessage creates a conservative Conventional Commit
 // subject from changed file paths. It is deterministic and works offline.
@@ -98,7 +118,7 @@ func commonScope(paths []string) string {
 	scope := strings.ToLower(path.Base(dir))
 	scope = invalidScopeChars.ReplaceAllString(scope, "-")
 	scope = strings.Trim(scope, "-._/")
-	if scope == "" || len(scope) > 20 {
+	if scope == "" || len([]rune(scope)) > 20 || !conventionalScope.MatchString(scope) {
 		return ""
 	}
 	return scope
