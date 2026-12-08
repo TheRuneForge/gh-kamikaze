@@ -18,26 +18,7 @@ var conventionalSubject = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-z0-9._/-]+\)
 var invalidBranchChars = regexp.MustCompile(`[^a-z0-9_/-]+`)
 var repeatedSeparators = regexp.MustCompile(`[-/._]{2,}`)
 var invalidScopeChars = regexp.MustCompile(`[^a-z0-9._/-]+`)
-var conventionalScope = regexp.MustCompile(`^[a-z0-9._/-]+package app
-
-import (
-	"bytes"
-	"context"
-	"errors"
-	"fmt"
-	"os/exec"
-	"path"
-	"regexp"
-	"strings"
-	"time"
-)
-
-const maxPromptDiff = 250 * 1024
-
-var conventionalSubject = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-z0-9._/-]+\))?!?: .{1,72}$`)
-var invalidBranchChars = regexp.MustCompile(`[^a-z0-9_/-]+`)
-var repeatedSeparators = regexp.MustCompile(`[-/._]{2,}`)
-)
+var conventionalScope = regexp.MustCompile(`^[a-z0-9._/-]+$`)
 
 // generateLocalCommitMessage creates a conservative Conventional Commit
 // subject from changed file paths. It is deterministic and works offline.
