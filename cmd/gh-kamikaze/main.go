@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/OWNER/gh-kamikaze/internal/app"
+	"github.com/TheRuneForge/gh-kamikaze/internal/app"
 )
 
 var version = "dev"
@@ -23,7 +23,8 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("kamikaze", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var opts app.Options
-	fs.StringVar(&opts.Message, "message", "", "commit message (bypasses Claude generation)")
+	fs.StringVar(&opts.Message, "message", "", "commit message (bypasses generation)")
+	fs.BoolVar(&opts.AI, "ai", false, "use the optional Claude Code CLI to generate the commit message")
 	fs.StringVar(&opts.Branch, "branch", "", "explicit branch name (default: kamikaze/<commit-subject>)")
 	fs.StringVar(&opts.Base, "base", "", "PR base branch (default: detected repository default branch)")
 	fs.StringVar(&opts.Remote, "remote", "origin", "git remote to push to")

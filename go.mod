@@ -1,3 +1,3 @@
-module github.com/OWNER/gh-kamikaze
+module github.com/TheRuneForge/gh-kamikaze
 
 go 1.22

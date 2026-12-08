@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -14,12 +15,119 @@ import (
 const maxPromptDiff = 250 * 1024
 
 var conventionalSubject = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-z0-9._/-]+\))?!?: .{1,72}$`)
-var invalidBranchChars = regexp.MustCompile(`[^a-z0-9._/-]+`)
+var invalidBranchChars = regexp.MustCompile(`[^a-z0-9_/-]+`)
 var repeatedSeparators = regexp.MustCompile(`[-/._]{2,}`)
+var invalidScopeChars = regexp.MustCompile(`[^a-z0-9._/-]+`)
+var conventionalScope = regexp.MustCompile(`^[a-z0-9._/-]+$`)
 
-func generateCommitMessage(ctx context.Context, diff string) (string, error) {
+// generateLocalCommitMessage creates a conservative Conventional Commit
+// subject from changed file paths. It is deterministic and works offline.
+func generateLocalCommitMessage(diff string) (string, error) {
+	paths := changedPaths(diff)
+	if len(paths) == 0 {
+		return "", errors.New("could not identify changed files in diff; provide --message")
+	}
+	kind := classifyChanges(paths)
+	scope := commonScope(paths)
+	subject := "update " + describePaths(paths)
+	if scope != "" {
+		subject = kind + "(" + scope + "): " + subject
+	} else {
+		subject = kind + ": " + subject
+	}
+	if len([]rune(subject)) > 72 {
+		if scope != "" {
+			subject = kind + "(" + scope + "): update " + fmt.Sprintf("%d files", len(paths))
+		} else {
+			subject = kind + ": update " + fmt.Sprintf("%d files", len(paths))
+		}
+	}
+	return subject, nil
+}
+
+func changedPaths(records string) []string {
+	seen := make(map[string]bool)
+	var paths []string
+	for _, file := range strings.Split(records, "\x00") {
+		if file != "" && !seen[file] {
+			seen[file] = true
+			paths = append(paths, file)
+		}
+	}
+	return paths
+}
+
+func classifyChanges(paths []string) string {
+	kind := ""
+	for _, file := range paths {
+		current := "chore"
+		switch {
+		case strings.HasPrefix(file, ".github/workflows/"):
+			current = "ci"
+		case strings.HasPrefix(file, "docs/"), strings.HasSuffix(strings.ToLower(file), ".md"):
+			current = "docs"
+		case strings.HasSuffix(file, "_test.go"), strings.Contains(file, "/test/"), strings.Contains(file, "/tests/"), strings.HasSuffix(file, ".spec.go"):
+			current = "test"
+		case file == "go.mod" || file == "go.sum" || path.Base(file) == "Makefile" || path.Base(file) == "Dockerfile":
+			current = "build"
+		}
+		if kind == "" {
+			kind = current
+		} else if kind != current {
+			return "chore"
+		}
+	}
+	if kind == "" {
+		return "chore"
+	}
+	return kind
+}
+
+func commonScope(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	dir := path.Dir(paths[0])
+	if dir == "." {
+		return ""
+	}
+	for _, file := range paths[1:] {
+		if path.Dir(file) != dir {
+			return ""
+		}
+	}
+	scope := strings.ToLower(path.Base(dir))
+	scope = invalidScopeChars.ReplaceAllString(scope, "-")
+	scope = strings.Trim(scope, "-._/")
+	if scope == "" || len([]rune(scope)) > 20 || !conventionalScope.MatchString(scope) {
+		return ""
+	}
+	return scope
+}
+
+func describePaths(paths []string) string {
+	names := make([]string, 0, len(paths))
+	for _, file := range paths {
+		name := path.Base(file)
+		if name != "" && name != "." {
+			names = append(names, name)
+		}
+	}
+	switch len(names) {
+	case 0:
+		return "working tree changes"
+	case 1:
+		return names[0]
+	case 2:
+		return names[0] + " and " + names[1]
+	default:
+		return fmt.Sprintf("%d files", len(names))
+	}
+}
+
+func generateAICommitMessage(ctx context.Context, diff string) (string, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
-		return "", errors.New("Claude Code CLI not found; install `claude` or provide --message")
+		return "", errors.New("Claude Code CLI not found; install `claude`, or omit --ai to use local generation")
 	}
 	prompt := `Generate a high-quality Git commit message from the diff provided on standard input.
 
@@ -42,7 +150,7 @@ Requirements:
 	}
 	message := strings.TrimSpace(stdout.String())
 	if message == "" {
-		return "", errors.New("Claude returned an empty commit message; retry with --message")
+		return "", errors.New("Claude returned an empty commit message; retry with --message or omit --ai")
 	}
 	return message, nil
 }
