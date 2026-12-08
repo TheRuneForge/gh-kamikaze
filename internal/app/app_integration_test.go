@@ -11,6 +11,7 @@ import (
 
 func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	repo, remote, bin := setupFixture(t)
+	if err := os.Remove(filepath.Join(bin, "claude")); err != nil { t.Fatal(err) }
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -42,20 +43,20 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(branch) != "kamikaze/add-kamikaze-workflow" {
+	if strings.TrimSpace(branch) != "kamikaze/update-tracked-txt-and-untracked-txt" {
 		t.Fatalf("unexpected branch: %q", branch)
 	}
 	subject, err := runGit(repo, "log", "-1", "--format=%s")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(subject) != "feat(app): add kamikaze workflow" {
+	if strings.TrimSpace(subject) != "chore: update tracked.txt and untracked.txt" {
 		t.Fatalf("unexpected commit subject: %q", subject)
 	}
 	if _, err := runGit(repo, "show", "HEAD:untracked.txt"); err != nil {
 		t.Fatalf("untracked file was not committed: %v", err)
 	}
-	remoteBranchCmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/add-kamikaze-workflow")
+	remoteBranchCmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/update-tracked-txt-and-untracked-txt")
 	remoteBranchBytes, err := remoteBranchCmd.CombinedOutput()
 	remoteBranch := string(remoteBranchBytes)
 	if err != nil {
@@ -237,7 +238,7 @@ esac
 `)
 	writeFile(t, filepath.Join(bin, "claude"), `#!/bin/sh
 cat >/dev/null
-printf 'feat(app): add kamikaze workflow\n\nAutomate the local changes to pull request flow.\n'
+printf 'chore: update tracked.txt and untracked.txt\n\nAutomate the local changes to pull request flow.\n'
 `)
 	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
 		t.Fatal(err)
@@ -272,5 +273,48 @@ func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+
+func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(oldWD)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_LOG", filepath.Join(t.TempDir(), "gh.log"))
+
+	if err := os.MkdirAll(filepath.Join(repo, "a b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "a b", "file name.txt"), "space in path\n")
+	writeFile(t, filepath.Join(repo, "a b", "café.txt"), "unicode in path\n")
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	if err := a.Run(context.Background(), Options{Yes: true, Remote: "origin", NoAutoMerge: true}); err != nil {
+		t.Fatalf("Run() error: %v\n%s", err, output.String())
+	}
+
+	subject, err := runGit(repo, "log", "-1", "--format=%s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(subject), "chore(a-b): update file name.txt and café.txt"; got != want {
+		t.Fatalf("unexpected commit subject: got %q, want %q", got, want)
+	}
+	for _, name := range []string{"a b/file name.txt", "a b/café.txt"} {
+		if _, err := runGit(repo, "cat-file", "-e", "HEAD:"+name); err != nil {
+			t.Errorf("changed path %q was not committed: %v", name, err)
+		}
 	}
 }

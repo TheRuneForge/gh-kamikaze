@@ -24,8 +24,16 @@ jobs:
           gh extension install github/gh-actions-lock --pin v0.2.0
           gh actions-lock --verify
 
+      - name: Record release environment
+        run: bash scripts/release-environment.sh
+
       - name: Build release binaries
         uses: cli/gh-extension-precompile@v2.2.0
         with:
           go_version_file: go.mod
           go_build_options: '-ldflags=-X=main.version=${{ github.ref_name }} ./cmd/gh-kamikaze'
+
+      - name: Attach environment record to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" release-environment.txt --clobber
