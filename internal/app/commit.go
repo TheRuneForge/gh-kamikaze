@@ -15,7 +15,7 @@ import (
 const maxPromptDiff = 250 * 1024
 
 var conventionalSubject = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-z0-9._/-]+\))?!?: .{1,72}$`)
-var invalidBranchChars = regexp.MustCompile(`[^a-z0-9._/-]+`)
+var invalidBranchChars = regexp.MustCompile(`[^a-z0-9_/-]+`)
 var repeatedSeparators = regexp.MustCompile(`[-/._]{2,}`)
 
 // generateLocalCommitMessage creates a conservative Conventional Commit
