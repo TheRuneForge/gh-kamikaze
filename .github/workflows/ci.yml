@@ -29,8 +29,8 @@ jobs:
           gh extension install github/gh-actions-lock --pin v0.2.0
           gh actions-lock --verify
 
-      - name: Show Go version
-        run: go version
+      - name: Record build environment
+        run: bash scripts/release-environment.sh
 
       - name: Test
         run: go test -race ./...
@@ -40,3 +40,11 @@ jobs:
 
       - name: Build
         run: go build -trimpath ./cmd/gh-kamikaze
+
+      - name: Upload environment record
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: environment-record
+          path: release-environment.txt
+          if-no-files-found: error
+          retention-days: 14
