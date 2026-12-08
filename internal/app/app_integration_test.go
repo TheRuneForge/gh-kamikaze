@@ -11,6 +11,7 @@ import (
 
 func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	repo, remote, bin := setupFixture(t)
+	if err := os.Remove(filepath.Join(bin, "claude")); err != nil { t.Fatal(err) }
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -42,20 +43,20 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(branch) != "kamikaze/add-kamikaze-workflow" {
+	if strings.TrimSpace(branch) != "kamikaze/update-tracked-txt-and-untracked-txt" {
 		t.Fatalf("unexpected branch: %q", branch)
 	}
 	subject, err := runGit(repo, "log", "-1", "--format=%s")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(subject) != "feat(app): add kamikaze workflow" {
+	if strings.TrimSpace(subject) != "chore: update tracked.txt and untracked.txt" {
 		t.Fatalf("unexpected commit subject: %q", subject)
 	}
 	if _, err := runGit(repo, "show", "HEAD:untracked.txt"); err != nil {
 		t.Fatalf("untracked file was not committed: %v", err)
 	}
-	remoteBranchCmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/add-kamikaze-workflow")
+	remoteBranchCmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/update-tracked-txt-and-untracked-txt")
 	remoteBranchBytes, err := remoteBranchCmd.CombinedOutput()
 	remoteBranch := string(remoteBranchBytes)
 	if err != nil {
@@ -237,7 +238,7 @@ esac
 `)
 	writeFile(t, filepath.Join(bin, "claude"), `#!/bin/sh
 cat >/dev/null
-printf 'feat(app): add kamikaze workflow\n\nAutomate the local changes to pull request flow.\n'
+printf 'chore: update tracked.txt and untracked.txt\n\nAutomate the local changes to pull request flow.\n'
 `)
 	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
 		t.Fatal(err)

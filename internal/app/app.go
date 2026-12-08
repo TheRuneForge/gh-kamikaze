@@ -16,6 +16,7 @@ import (
 // Options controls one complete working-tree-to-pull-request run.
 type Options struct {
 	Message     string
+	AI          bool
 	Branch      string
 	Base        string
 	Remote      string
@@ -173,13 +174,17 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	if strings.TrimSpace(diff) == "" {
 		return errors.New("working tree has no changes to commit")
 	}
-	if len(diff) > maxPromptDiff && opts.Message == "" {
+	if len(diff) > maxPromptDiff && opts.Message == "" && opts.AI {
 		return fmt.Errorf("diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(diff))
 	}
 
 	message := strings.TrimSpace(opts.Message)
 	if message == "" {
-		message, err = generateCommitMessage(ctx, diff)
+		if opts.AI {
+			message, err = generateAICommitMessage(ctx, diff)
+		} else {
+			message, err = generateLocalCommitMessage(diff)
+		}
 		if err != nil {
 			return err
 		}
