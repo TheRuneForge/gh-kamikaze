@@ -293,6 +293,9 @@ func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GH_LOG", filepath.Join(t.TempDir(), "gh.log"))
 
+	if err := os.MkdirAll(filepath.Join(repo, "a b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(repo, "a b", "file name.txt"), "space in path\n")
 	writeFile(t, filepath.Join(repo, "a b", "café.txt"), "unicode in path\n")
 
