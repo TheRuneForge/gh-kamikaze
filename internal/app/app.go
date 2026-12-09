@@ -23,6 +23,9 @@ type Options struct {
 	Root               string
 	ActionLock         bool
 	NoActionLock       bool
+	NoInteractive      bool
+	Quiet              bool
+	UseDefault         bool
 	skipImporterUpdate bool
 	Message            string
 	AI          bool
@@ -48,6 +51,7 @@ func New() *App { return &App{In: os.Stdin, Out: os.Stdout} }
 
 // Run plans, confirms, and executes a single working-tree-to-PR transaction.
 func (a *App) Run(ctx context.Context, opts Options) error {
+	if opts.Quiet { a.Out = io.Discard }
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
@@ -289,7 +293,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	}
 	fmt.Fprintf(a.Out, "\nCommit:\n%s\n\n", message)
 	if !opts.Yes {
-		if !isTerminal(os.Stdin) {
+		if opts.NoInteractive || !isTerminal(os.Stdin) {
 			return errors.New("confirmation required in non-interactive mode; review with --dry-run, then rerun with --yes")
 		}
 		fmt.Fprint(a.Out, "Proceed with commit, push, PR creation and auto-merge setup? [y/N] ")
