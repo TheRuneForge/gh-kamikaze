@@ -17,7 +17,7 @@ When enabled, the extension runs these commands in order:
 
 The Actions Lock extension creates or updates its lockfile when needed and does nothing when it is already current. The generated changes are included in the normal reviewed Git snapshot. The extension does not inspect lockfile existence or hand-write lockfiles.
 
-## User-defined profiles
+## Initialize the configuration\n\nCreate the standard configuration file with all current defaults:\n\n```sh\ngh kamikaze config init\n```\n\nUse `--config PATH` to create it elsewhere. Parent directories are created as needed. The command uses exclusive file creation and refuses to overwrite an existing configuration. The generated JSON contains the `default` profile with `action_lock: false`; this is the current default because Actions Lock is opt-in.\n\n## User-defined profiles
 
 Profiles are named by the user in the optional JSON configuration file:
 
