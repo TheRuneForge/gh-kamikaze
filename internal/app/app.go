@@ -203,7 +203,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	lockPath := filepath.Join(root, ".github", "workflows", "actions.lock")
 	_, lockStatErr := os.Stat(lockPath)
 	lockExists := lockStatErr == nil
-	runActionsLock := opts.Profile == string(ProfileMaintenance) && !opts.NoActionsLock && (lockExists || opts.ActionsLockInit)
+	runActionsLock := shouldRunActionsLock(opts.Profile, lockExists, opts.ActionsLockInit, opts.NoActionsLock)
 	if lockStatErr != nil && !errors.Is(lockStatErr, os.ErrNotExist) {
 		return fmt.Errorf("inspect Actions lockfile: %w", lockStatErr)
 	}
@@ -504,3 +504,7 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 // ErrNoChanges marks a repository that has nothing to commit. Batch runs treat
 // this as a skip rather than a failure.
 var ErrNoChanges = errors.New("working tree has no changes to commit")
+
+func shouldRunActionsLock(profile string, lockExists, initialize, disabled bool) bool {
+	return profile == string(ProfileMaintenance) && !disabled && (lockExists || initialize)
+}
