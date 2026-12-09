@@ -73,7 +73,7 @@ gh kamikaze -al
 
 This runs `gh actions-importer update` followed by `gh actions-lock`. The importer update runs once per invocation (once for `--all`); Actions Lock runs in each selected repository. The Actions Lock extension creates or updates the lockfile only when needed.
 
-Profiles are user-defined in the optional JSON file `~/.config/gh-kamikaze/config.json`:
+Initialize the configuration file with all current defaults (the command creates parent directories and never overwrites an existing file):\n\n```sh\ngh kamikaze config init\n# Or choose another path\ngh kamikaze config init --config ~/.config/gh-kamikaze/work.json\n```\n\nThe generated file includes the built-in `default` profile and every currently configurable profile setting. Actions Lock defaults to disabled. You can edit the file to add named profiles.\n\nProfiles are user-defined in the optional JSON file `~/.config/gh-kamikaze/config.json`:
 
 ```json
 {
@@ -107,7 +107,7 @@ Use `--all` to process local repositories sequentially beneath `~/github` (or a 
 
 | Flag | Default | Description |
 |---|---|---|
-| `--profile` | `default` | Select the built-in default or a user-defined profile. |
+| `config init` | — | Create the default config file with all current defaults; refuses to overwrite. |\n| `--profile` | `default` | Select the built-in default or a user-defined profile. |
 | `--config` | `~/.config/gh-kamikaze/config.json` | Optional JSON configuration file containing named profiles. |
 | `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
 | `--no-action-lock` | `false` | Disable Actions Lock, overriding the selected profile. |
