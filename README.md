@@ -62,11 +62,42 @@ gh extension install .
 
 The local build creates the root executable that GitHub CLI expects for a locally installed precompiled extension. The binary is ignored by Git.
 
+## Profiles
+
+The default `standard` profile preserves the original working-tree-to-PR flow. The `maintenance` profile additionally updates the local Actions Importer extension once per invocation and refreshes `.github/workflows/actions.lock` when it already exists. A missing lockfile is skipped unless `--actions-lock-init` is explicitly supplied. `--no-actions-lock` disables that step.
+
+Use `--all` to process local repositories sequentially beneath `~/github` (or a path supplied with `--root`). Repositories with no changes are skipped; failures are reported while the remaining repositories continue.
+
+Examples:
+
+```sh
+# Normal single-repository workflow
+gh kamikaze
+
+# Maintenance workflow for the current repository
+gh kamikaze --profile maintenance
+
+# Preview maintenance across local repositories
+gh kamikaze --profile maintenance --all --dry-run
+
+# Run maintenance across all local repositories without prompts
+gh kamikaze --profile maintenance --all --auto
+
+# Explicitly create an initial Actions lockfile
+gh kamikaze --profile maintenance --actions-lock-init
+```
+
 ## Flags
 
 | Flag | Default | Description |
 |---|---|---|
-| `--dry-run` | `false` | Show the planned branch, commit, and PR operation. Does not stage, switch branches, commit, or push. |
+| `--profile` | `standard` | Select `standard` or `maintenance`. |
+| `--all` | `false` | Process local repositories sequentially beneath `--root`. |
+| `--root` | `~/github` | Repository discovery root used with `--all`. |
+| `--auto` | `false` | Alias for `--yes`; skip confirmation prompts. |
+| `--actions-lock-init` | `false` | Explicitly allow creation of a missing Actions lockfile in the maintenance profile. |
+| `--no-actions-lock` | `false` | Disable Actions lockfile refresh/creation. |
+| `--dry-run` | `false` | Show the planned operation without changing the repository. |
 | `--yes` | `false` | Skip the interactive confirmation. Useful for deliberate automation. |
 | `--message` | generated locally | Supply the full commit message and bypass generation. |
 | `--ai` | `false` | Opt in to Claude Code CLI for commit-message generation. Requires `claude` on `PATH`. |
@@ -85,7 +116,7 @@ Examples:
 gh kamikaze --dry-run
 
 # Run without an interactive confirmation
-gh kamikaze --yes
+gh kamikaze --auto
 
 # Opt in to Claude Code for a more descriptive generated message
 gh kamikaze --ai
