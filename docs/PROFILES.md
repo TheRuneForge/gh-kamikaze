@@ -64,7 +64,22 @@ Settings are resolved in this order:
 
 CLI switches always win. For example, `--profile workflow-security --no-action-lock` disables Actions Lock for that run, while `--profile routine --action-lock` enables it.
 
-Both files are optional. If neither exists, built-in defaults are used. If only one exists, the missing companion file is generated from it. If both exist but contain different values, the extension asks the user to choose: 1) import .conf into JSON, 2) export JSON into .conf, or 3) cancel. Ctrl+C also cancels. No source is chosen automatically. Missing defaults are added with an informational message; invalid values produce an error instead of being silently replaced. Whitespace around `=` is optional, and values may be unquoted, single-quoted, or double-quoted. Full-line and trailing `#` comments are supported. Existing comments are preserved when .conf is updated.
+Both files are optional. If neither exists, built-in defaults are used. If only one exists, the missing companion file is generated from it. If both exist but contain different values, the extension asks the user to choose: 1) import .conf into JSON, 2) export JSON into .conf, or 3) cancel. Ctrl+C also cancels. No source is chosen automatically. Missing defaults are added with an informational message; invalid values produce an error instead of being silently replaced. In interactive mode, an invalid boolean value offers `true`, `false (default)`, or cancel. Whitespace around `=` is optional, and values may be unquoted, single-quoted, or double-quoted. Full-line and trailing `#` comments are supported. Existing comments are preserved when .conf is updated.
+
+## Script and quiet modes
+
+- `--no-interactive` disables all prompts. If a decision is required, the command exits with an error.
+- `--quiet` and `--silent` are aliases: they disable prompts and informational output. Errors remain visible on stderr.
+- `--use-default` resolves missing, invalid, or conflicting configuration values using the setting's default. Conflicting boolean values resolve to `false` (the current default).
+- Structural errors (malformed JSON, invalid configuration structure, and file read/write errors) remain fatal; defaults must not hide them.
+- `--use-default` does not approve committing, pushing, or creating a PR. Use `--yes` separately for unattended execution.
+
+Examples:
+
+```sh
+gh kamikaze --no-interactive --yes
+gh kamikaze --quiet --use-default --yes
+```
 
 ## Other reusable behavior
 
