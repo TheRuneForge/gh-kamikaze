@@ -238,7 +238,7 @@ func mustEncodeConfig(cfg Config) []byte {
 
 func validateConfig(cfg Config, path string) error {
 	for name := range cfg.Profiles {
-		if strings.TrimSpace(name) == "" {
+		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\\r\\n") {
 			return fmt.Errorf("invalid profile name %q in %s", name, path)
 		}
 	}
@@ -292,10 +292,13 @@ func parseConf(contents, path string) (Config, error) {
 			return Config{}, fmt.Errorf("parse %s:%d: expected VARIABLE=value", path, lineNo)
 		}
 		parts := strings.Split(key, ".")
-		if len(parts) != 3 || !strings.EqualFold(parts[0], "PROFILE") || !strings.EqualFold(parts[2], "ACTION_LOCK") || strings.TrimSpace(parts[1]) == "" {
+		if len(parts) < 3 || !strings.EqualFold(parts[0], "PROFILE") || !strings.EqualFold(parts[len(parts)-1], "ACTION_LOCK") {
 			return Config{}, fmt.Errorf("parse %s:%d: unknown configuration variable %q", path, lineNo, key)
 		}
-		profile := strings.TrimSpace(parts[1])
+		profile := strings.TrimSpace(strings.Join(parts[1:len(parts)-1], "."))
+		if profile == "" || strings.ContainsAny(profile, "=\\r\\n") {
+			return Config{}, fmt.Errorf("parse %s:%d: invalid profile name %q", path, lineNo, profile)
+		}
 		canonical := "PROFILE." + profile + ".ACTION_LOCK"
 		if seen[canonical] {
 			return Config{}, fmt.Errorf("parse %s:%d: duplicate variable %s", path, lineNo, canonical)
@@ -391,8 +394,8 @@ func renderConf(cfg Config, existing string) string {
 
 func canonicalConfKey(key string) string {
 	parts := strings.Split(strings.TrimSpace(key), ".")
-	if len(parts) == 3 && strings.EqualFold(parts[0], "PROFILE") && strings.EqualFold(parts[2], "ACTION_LOCK") {
-		return "PROFILE." + strings.TrimSpace(parts[1]) + ".ACTION_LOCK"
+	if len(parts) >= 3 && strings.EqualFold(parts[0], "PROFILE") && strings.EqualFold(parts[len(parts)-1], "ACTION_LOCK") {
+		return "PROFILE." + strings.TrimSpace(strings.Join(parts[1:len(parts)-1], ".")) + ".ACTION_LOCK"
 	}
 	return key
 }
