@@ -27,7 +27,7 @@ func run(args []string) error {
 	fs.SetOutput(os.Stderr)
 	var opts app.Options
 	fs.StringVar(&opts.Profile, "profile", "default", "select a built-in or user-defined workflow profile")
-	fs.StringVar(&opts.Config, "config", "", "configuration file (default: ~/.config/gh-kamikaze/config.json)")
+	fs.StringVar(&opts.Config, "config", "", "configuration file (default: ~/.config/gh/extensions/gh-kamikaze/config.json)")
 	fs.BoolVar(&opts.All, "all", false, "run sequentially in local repositories beneath --root")
 	fs.StringVar(&opts.Root, "root", "", "repository discovery root for --all (default: ~/github)")
 	fs.BoolVar(&opts.ActionLock, "action-lock", false, "run gh actions-importer update followed by gh actions-lock")
@@ -46,7 +46,7 @@ func run(args []string) error {
 	fs.BoolVar(&opts.KeepBranch, "keep-branch", false, "do not ask GitHub to delete the branch after merge")
 	fs.BoolVar(&opts.Version, "version", false, "print version")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "gh kamikaze — from working tree to pull request\n\nUsage:\n  gh kamikaze [flags]\n  gh kamikaze config init [--config PATH]\n\nConfiguration command:\n  config init creates the default config with all current profile settings.\n  It never overwrites an existing file.\n\nProfiles:\n  --profile NAME selects a profile from config.json. The built-in 'default' profile adds no maintenance steps.\n  User-defined profiles may enable optional steps such as Actions Lock.\n\nConfiguration:\n  ~/.config/gh-kamikaze/config.json is optional. Profile settings provide defaults; explicit CLI flags override them.\n\nActions Lock:\n  -al, --action-lock runs 'gh actions-importer update' and then 'gh actions-lock'.\n  --no-action-lock disables it, including when enabled by the selected profile.\n\nFlags:\n")
+		fmt.Fprintf(fs.Output(), "gh kamikaze — from working tree to pull request\n\nUsage:\n  gh kamikaze [flags]\n  gh kamikaze config init [--config PATH]\n\nConfiguration command:\n  config init creates the default config with all current profile settings.\n  It never overwrites an existing file.\n\nProfiles:\n  --profile NAME selects a profile from config.json. The built-in 'default' profile adds no maintenance steps.\n  User-defined profiles may enable optional steps such as Actions Lock.\n\nConfiguration:\n  ~/.config/gh/extensions/gh-kamikaze/config.json is optional. Profile settings provide defaults; explicit CLI flags override them.\n\nActions Lock:\n  -al, --action-lock runs 'gh actions-importer update' and then 'gh actions-lock'.\n  --no-action-lock disables it, including when enabled by the selected profile.\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -96,7 +96,7 @@ func run(args []string) error {
 func runConfigInit(args []string) error {
 	fs := flag.NewFlagSet("kamikaze config init", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	path := fs.String("config", "", "configuration file to create (default: ~/.config/gh-kamikaze/config.json)")
+	path := fs.String("config", "", "configuration file to create (default: ~/.config/gh/extensions/gh-kamikaze/config.json)")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Create the gh-kamikaze configuration file with all current defaults.")
 		fmt.Fprintln(fs.Output(), "\nUsage:\n  gh kamikaze config init [--config PATH]")
