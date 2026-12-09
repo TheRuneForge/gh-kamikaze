@@ -8,7 +8,7 @@ import (
 
 func TestResolveProfile(t *testing.T) {
 	profiles := map[string]ProfileSettings{
-		"default":   {ActionLock: false},
+		"default":   {ActionLock: true},
 		"with-lock": {ActionLock: true},
 		"plain":     {ActionLock: false},
 	}
@@ -17,8 +17,8 @@ func TestResolveProfile(t *testing.T) {
 		want ProfileSettings
 		bad  bool
 	}{
-		{name: "", want: ProfileSettings{}},
-		{name: "default", want: ProfileSettings{}},
+		{name: "", want: ProfileSettings{ActionLock: true}},
+		{name: "default", want: ProfileSettings{ActionLock: true}},
 		{name: "with-lock", want: ProfileSettings{ActionLock: true}},
 		{name: "plain", want: ProfileSettings{}},
 		{name: "missing", bad: true},
