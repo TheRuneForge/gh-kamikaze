@@ -318,3 +318,21 @@ func TestUseDefaultResolvesConfigConflictPerVariable(t *testing.T) {
 	if !cfg.Profiles["default"].ActionLock { t.Fatal("matching values should be preserved") }
 	if cfg.Profiles["release"].ActionLock { t.Fatal("conflicting value should use false default") }
 }
+
+
+func TestLoadConfigAddsDefaultsWhenProfilesObjectIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(jsonPath, []byte(`{}`), 0600); err != nil { t.Fatal(err) }
+	cfg, err := LoadConfig(jsonPath)
+	if err != nil { t.Fatal(err) }
+	if settings, ok := cfg.Profiles["default"]; !ok || settings.ActionLock {
+		t.Fatalf("default profile = %+v, present = %v; want false default", settings, ok)
+	}
+}
+
+func TestMalformedQuotedConfValueCanUseDefault(t *testing.T) {
+	cfg, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK='true\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
+	if err != nil { t.Fatal(err) }
+	if cfg.Profiles["release"].ActionLock { t.Fatal("malformed quoted value should use false default") }
+}
