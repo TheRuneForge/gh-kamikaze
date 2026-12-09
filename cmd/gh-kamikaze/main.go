@@ -20,6 +20,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) >= 2 && args[0] == "config" && args[1] == "init" {
+		return runConfigInit(args[2:])
+	}
 	fs := flag.NewFlagSet("kamikaze", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var opts app.Options
@@ -88,4 +91,30 @@ func run(args []string) error {
 		opts.ActionLock = false
 	}
 	return app.New().Run(context.Background(), opts)
+}
+
+func runConfigInit(args []string) error {
+	fs := flag.NewFlagSet("kamikaze config init", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	path := fs.String("config", "", "configuration file to create (default: ~/.config/gh-kamikaze/config.json)")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Create the gh-kamikaze configuration file with all current defaults.")
+		fmt.Fprintln(fs.Output(), "\\nUsage:\\n  gh kamikaze config init [--config PATH]")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	created, err := app.InitConfig(*path)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Created configuration: %s\\n", created)
+	return nil
 }
