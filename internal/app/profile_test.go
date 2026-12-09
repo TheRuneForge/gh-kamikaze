@@ -224,7 +224,7 @@ func TestLoadConfigJSONWinsWhenSelected(t *testing.T) {
 	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":true}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(confPath, []byte("# preserve this note\nPROFILE.default.ACTION_LOCK=false\n"), 0600); err != nil {
+	if err := os.WriteFile(confPath, []byte("# preserve this note\nPROFILE.default.ACTION_LOCK=false\n# stale profile note\nPROFILE.stale.ACTION_LOCK=true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := loadConfigWithIO(jsonPath, strings.NewReader("2\n"), &strings.Builder{})
@@ -238,7 +238,7 @@ func TestLoadConfigJSONWinsWhenSelected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(confData), "PROFILE.default.ACTION_LOCK=true") || !strings.Contains(string(confData), "# preserve this note") {
+	if !strings.Contains(string(confData), "PROFILE.default.ACTION_LOCK=true") || !strings.Contains(string(confData), "# preserve this note") || strings.Contains(string(confData), "PROFILE.stale.ACTION_LOCK") {
 		t.Fatalf("conf was not updated while preserving its comment: %s", confData)
 	}
 }
