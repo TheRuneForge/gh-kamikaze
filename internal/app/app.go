@@ -18,8 +18,10 @@ import (
 // Options controls one complete working-tree-to-pull-request run.
 type Options struct {
 	Profile            string
+	Config             string
 	All                bool
 	Root               string
+	ActionLock         bool
 	skipImporterUpdate bool
 	Message            string
 	AI          bool
@@ -49,11 +51,9 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
 	}
-	profile, err := ResolveProfile(opts.Profile)
-	if err != nil {
-		return err
+	if opts.Profile == "" {
+		opts.Profile = "default"
 	}
-	opts.Profile = string(profile)
 	if opts.All {
 		return a.RunAll(ctx, opts)
 	}
@@ -97,11 +97,9 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if opts.Remote == "" {
 		opts.Remote = "origin"
 	}
-	profile, err := ResolveProfile(opts.Profile)
-	if err != nil {
-		return err
+	if opts.Profile == "" {
+		opts.Profile = "default"
 	}
-	opts.Profile = string(profile)
 	remoteNames, err := gitOutput(ctx, root, nil, "remote")
 	if err != nil {
 		return fmt.Errorf("list Git remotes: %w", err)
@@ -173,7 +171,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		}
 	}
 
-	if opts.Profile == string(ProfileMaintenance) && !opts.skipImporterUpdate && !opts.DryRun {
+	if opts.ActionLock && !opts.skipImporterUpdate && !opts.DryRun {
 		if _, err := ghOutput(ctx, root, "actions-importer", "update"); err != nil {
 			return fmt.Errorf("update Actions Importer extension: %w", err)
 		}
@@ -205,11 +203,11 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if err != nil {
 		return fmt.Errorf("read changed file paths: %w", err)
 	}
-	runActionsLock := opts.Profile == string(ProfileMaintenance)
+	runActionsLock := opts.ActionLock
 	if strings.TrimSpace(diff) == "" && !runActionsLock {
-		if opts.DryRun && opts.Profile == string(ProfileMaintenance) {
+		if opts.DryRun && opts.ActionLock {
 			fmt.Fprintln(a.Out, "Dry run — no repository changes made")
-			fmt.Fprintln(a.Out, "Profile: maintenance")
+			fmt.Fprintf(a.Out, "Profile: %s\n", opts.Profile)
 			fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
 			fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
 			fmt.Fprintln(a.Out, "No repository changes; no branch, commit, or PR would be created.")
@@ -269,7 +267,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 
 	if opts.DryRun {
 		fmt.Fprintf(a.Out, "Dry run — no repository changes made\n\nProfile: %s\nBase:   %s\nRemote: %s\nBranch: %s\n", opts.Profile, base, opts.Remote, branch)
-		if opts.Profile == string(ProfileMaintenance) {
+		if opts.ActionLock {
 			fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
 			fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
 		}
@@ -461,7 +459,7 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 		return fmt.Errorf("no local Git repositories found beneath %s", root)
 	}
 
-	if opts.Profile == string(ProfileMaintenance) && !opts.DryRun {
+	if opts.ActionLock && !opts.DryRun {
 		if _, err := exec.LookPath("gh"); err != nil {
 			return errors.New("GitHub CLI (gh) is required and must be on PATH")
 		}
