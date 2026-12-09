@@ -215,6 +215,18 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		return fmt.Errorf("inspect Actions lockfile: %w", lockStatErr)
 	}
 	if strings.TrimSpace(diff) == "" && !runActionsLock {
+		if opts.DryRun && opts.Profile == string(ProfileMaintenance) {
+			fmt.Fprintln(a.Out, "Dry run — no repository changes made")
+			fmt.Fprintln(a.Out, "Profile: maintenance")
+			fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
+			if opts.NoActionsLock {
+				fmt.Fprintln(a.Out, "Actions Lock: disabled")
+			} else {
+				fmt.Fprintln(a.Out, "Actions Lock: skipped (missing lockfile; pass --actions-lock-init to create)")
+			}
+			fmt.Fprintln(a.Out, "No repository changes; no branch, commit, or PR would be created.")
+			return nil
+		}
 		return ErrNoChanges
 	}
 	if len(diff) > maxPromptDiff && opts.Message == "" && opts.AI {
@@ -498,10 +510,11 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 			failed = append(failed, repository)
 		}
 	}
+	completed := len(repositories) - len(skipped) - len(failed)
+	fmt.Fprintf(a.Out, "\nCompleted: %d; skipped: %d; failed: %d.\n", completed, len(skipped), len(failed))
 	if len(failed) > 0 {
 		return fmt.Errorf("%d of %d repositories failed: %s", len(failed), len(repositories), strings.Join(failed, ", "))
 	}
-	fmt.Fprintf(a.Out, "\nCompleted: %d; skipped: %d; failed: 0.\n", len(repositories)-len(skipped), len(skipped))
 	return nil
 }
 
