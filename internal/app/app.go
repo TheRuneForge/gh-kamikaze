@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,7 @@ type Options struct {
 	Force           bool
 	ActionsLockInit bool
 	NoActionsLock   bool
+	skipImporterUpdate bool
 	Message     string
 	AI          bool
 	Branch      string
@@ -306,7 +308,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 
 	// From here on each successful side effect is reported. Existing work is never
 	// reset or discarded; failures leave the current state recoverable.
-	if opts.Profile == string(ProfileMaintenance) {
+	if opts.Profile == string(ProfileMaintenance) && !opts.skipImporterUpdate {
 		if _, err := ghOutput(ctx, root, "actions-importer", "update"); err != nil {
 			return fmt.Errorf("update Actions Importer extension: %w", err)
 		}
@@ -341,8 +343,12 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 			_, _ = gitOutput(ctx, root, nil, "branch", "-D", branch)
 			return errors.New("maintenance completed without repository changes; temporary branch removed")
 		}
-		if strings.TrimSpace(opts.Message) == "" && !opts.AI {
-			message, err = generateLocalCommitMessage(changedPathRecords)
+		if strings.TrimSpace(opts.Message) == "" {
+			if opts.AI {
+				message, err = generateAICommitMessage(ctx, diff)
+			} else {
+				message, err = generateLocalCommitMessage(changedPathRecords)
+			}
 			if err != nil {
 				return err
 			}
@@ -398,5 +404,93 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		return fmt.Errorf("PR exists (%s), but enabling squash auto-merge failed: %w", prURL, err)
 	}
 	fmt.Fprintf(a.Out, "✓ Squash auto-merge enabled. GitHub will merge when required checks and reviews pass.\n%s\n", prURL)
+	return nil
+}
+
+
+// RunAll processes local repositories sequentially beneath --root (default
+// ~/github). It never clones repositories and continues after per-repository
+// failures so independent work can complete.
+func (a *App) RunAll(ctx context.Context, opts Options) error {
+	root := strings.TrimSpace(opts.Root)
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("resolve home directory: %w", err)
+		}
+		root = filepath.Join(home, "github")
+	} else if strings.HasPrefix(root, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("resolve home directory: %w", err)
+		}
+		root = filepath.Join(home, strings.TrimPrefix(root, "~/"))
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return fmt.Errorf("resolve repository root: %w", err)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return fmt.Errorf("repository root %q: %w", root, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("repository root %q is not a directory", root)
+	}
+
+	var repositories []string
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		repositories = append(repositories, root)
+	} else {
+		err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if !entry.IsDir() {
+				return nil
+			}
+			if entry.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			if _, statErr := os.Stat(filepath.Join(path, ".git")); statErr == nil {
+				repositories = append(repositories, path)
+				return filepath.SkipDir
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("discover local repositories beneath %s: %w", root, err)
+		}
+	}
+	if len(repositories) == 0 {
+		return fmt.Errorf("no local Git repositories found beneath %s", root)
+	}
+
+	if opts.Profile == string(ProfileMaintenance) && !opts.DryRun {
+		if _, err := exec.LookPath("gh"); err != nil {
+			return errors.New("GitHub CLI (gh) is required and must be on PATH")
+		}
+		if _, err := ghOutput(ctx, repositories[0], "auth", "status"); err != nil {
+			return fmt.Errorf("GitHub CLI is not authenticated; run gh auth login first: %w", err)
+		}
+		if _, err := ghOutput(ctx, repositories[0], "actions-importer", "update"); err != nil {
+			return fmt.Errorf("update Actions Importer extension: %w", err)
+		}
+		fmt.Fprintln(a.Out, "✓ Actions Importer extension updated once for the batch")
+		opts.skipImporterUpdate = true
+	}
+
+	var failed []string
+	for _, repository := range repositories {
+		fmt.Fprintf(a.Out, "\n=== %s ===\n", repository)
+		if err := a.runAt(ctx, opts, repository); err != nil {
+			fmt.Fprintf(a.Out, "✗ %s: %v\n", repository, err)
+			failed = append(failed, repository)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%d of %d repositories failed: %s", len(failed), len(repositories), strings.Join(failed, ", "))
+	}
+	fmt.Fprintf(a.Out, "\nCompleted %d repositories.\n", len(repositories))
 	return nil
 }
