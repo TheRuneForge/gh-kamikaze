@@ -484,6 +484,11 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 	for _, repository := range repositories {
 		fmt.Fprintf(a.Out, "\n=== %s ===\n", repository)
 		if err := a.runAt(ctx, opts, repository); err != nil {
+			if errors.Is(err, ErrNoChanges) {
+				fmt.Fprintf(a.Out, "↷ %s: skipped (no changes)\n", repository)
+				skipped = append(skipped, repository)
+				continue
+			}
 			fmt.Fprintf(a.Out, "✗ %s: %v\n", repository, err)
 			failed = append(failed, repository)
 		}
