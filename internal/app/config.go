@@ -375,7 +375,7 @@ func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, opti
 	}
 
 	for name, rawSettings := range profiles {
-		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\\r\\n") {
+		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\r\n") {
 			return Config{}, fmt.Errorf("invalid profile name %q in %s", name, path)
 		}
 
@@ -421,7 +421,7 @@ func resolveInvalidBool(variable, value, path string, line int, in io.Reader, ou
 
 	if options.UseDefault {
 		if !options.Quiet {
-			fmt.Fprintf(out, "[INFO] Invalid value for %s in %s; using false (default)\\n", variable, location)
+			fmt.Fprintf(out, "[INFO] Invalid value for %s in %s; using false (default)\n", variable, location)
 		}
 		return false, nil
 	}
@@ -429,12 +429,12 @@ func resolveInvalidBool(variable, value, path string, line int, in io.Reader, ou
 		return false, fmt.Errorf("%s: variable %s has invalid value %q; expected true or false (default: false)", location, variable, value)
 	}
 
-	fmt.Fprintf(out, "[WARNING] Variable found but value could not be interpreted:\\n%s=%s\\n\\nAllowed values:\\n  1. true\\n  2. false (default)\\n  3. Cancel\\nSelect an option [1/2/3]: ", variable, value)
+	fmt.Fprintf(out, "[WARNING] Variable found but value could not be interpreted:\n%s=%s\n\nAllowed values:\n  1. true\n  2. false (default)\n  3. Cancel\nSelect an option [1/2/3]: ", variable, value)
 	reader, ok := in.(*bufio.Reader)
 	if !ok {
 		reader = bufio.NewReader(in)
 	}
-	choice, err := reader.ReadString('\\n')
+	choice, err := reader.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, fmt.Errorf("read value selection: %w", err)
 	}
