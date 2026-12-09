@@ -17,13 +17,13 @@ import (
 
 // Options controls one complete working-tree-to-pull-request run.
 type Options struct {
-	Profile         string
-	All             bool
-	Root            string
-	ActionsLockInit bool
-	NoActionsLock   bool
+	Profile            string
+	All                bool
+	Root               string
+	ActionsLockInit    bool
+	NoActionsLock      bool
 	skipImporterUpdate bool
-	Message     string
+	Message            string
 	AI          bool
 	Branch      string
 	Base        string
@@ -175,6 +175,13 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		}
 	}
 
+	if opts.Profile == string(ProfileMaintenance) && !opts.skipImporterUpdate && !opts.DryRun {
+		if _, err := ghOutput(ctx, root, "actions-importer", "update"); err != nil {
+			return fmt.Errorf("update Actions Importer extension: %w", err)
+		}
+		fmt.Fprintln(a.Out, "✓ Actions Importer extension updated")
+	}
+
 	// Build a temporary index from HEAD so --dry-run and commit-message generation
 	// include staged, unstaged, and untracked files without touching the user's index.
 	tmpIndex, err := os.CreateTemp("", "gh-kamikaze-index-*")
@@ -307,12 +314,6 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 
 	// From here on each successful side effect is reported. Existing work is never
 	// reset or discarded; failures leave the current state recoverable.
-	if opts.Profile == string(ProfileMaintenance) && !opts.skipImporterUpdate {
-		if _, err := ghOutput(ctx, root, "actions-importer", "update"); err != nil {
-			return fmt.Errorf("update Actions Importer extension: %w", err)
-		}
-		fmt.Fprintln(a.Out, "✓ Actions Importer extension updated")
-	}
 	if _, err := gitOutput(ctx, root, nil, "switch", "-c", branch); err != nil {
 		return fmt.Errorf("create branch (your changes remain on %s): %w", branchNow, err)
 	}
@@ -338,9 +339,13 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 			return fmt.Errorf("read maintenance file paths: %w", err)
 		}
 		if strings.TrimSpace(diff) == "" {
-			_, _ = gitOutput(ctx, root, nil, "switch", branchNow)
-			_, _ = gitOutput(ctx, root, nil, "branch", "-D", branch)
-			return fmt.Errorf("%w: maintenance produced no repository changes; temporary branch removed", ErrNoChanges)
+			if _, switchErr := gitOutput(ctx, root, nil, "switch", branchNow); switchErr != nil {
+				return fmt.Errorf("%w: maintenance produced no changes, and switching back to %s failed; temporary branch %s remains: %v", ErrNoChanges, branchNow, branch, switchErr)
+			}
+			if _, deleteErr := gitOutput(ctx, root, nil, "branch", "-D", branch); deleteErr != nil {
+				return fmt.Errorf("%w: maintenance produced no changes; switched back to %s but could not remove temporary branch %s: %v", ErrNoChanges, branchNow, branch, deleteErr)
+			}
+			return ErrNoChanges
 		}
 		if strings.TrimSpace(opts.Message) == "" {
 			if opts.AI {
