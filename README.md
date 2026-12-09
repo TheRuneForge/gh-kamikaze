@@ -83,7 +83,7 @@ gh kamikaze config init --config ~/.config/gh-kamikaze/work.json
 
 The generated file includes the built-in `default` profile and every currently configurable profile setting. Actions Lock defaults to disabled. You can edit the file to add named profiles.
 
-Profiles are user-defined in the optional JSON file `~/.config/gh-kamikaze/config.json`:
+Profiles are user-defined in the optional JSON file `~/.config/gh/extensions/gh-kamikaze/config.json`:
 
 ```json
 {
@@ -119,7 +119,7 @@ Use `--all` to process local repositories sequentially beneath `~/github` (or a 
 |---|---|---|
 | `config init` | — | Create the default config file with all current defaults; refuses to overwrite. |
 | `--profile` | `default` | Select the built-in default or a user-defined profile. |
-| `--config` | `~/.config/gh-kamikaze/config.json` | Optional JSON configuration file containing named profiles. |
+| `--config` | `~/.config/gh/extensions/gh-kamikaze/config.json` | Optional JSON configuration file containing named profiles. |
 | `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
 | `--no-action-lock` | `false` | Disable Actions Lock, overriding the selected profile. |
 | `--all` | `false` | Process local repositories sequentially beneath `--root`. |
