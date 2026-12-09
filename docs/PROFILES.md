@@ -80,10 +80,6 @@ Resolution order, from lowest to highest precedence:
 
 There is currently no user-defined profile configuration file; only the built-in profiles are supported.
 
-User configuration should be a small, documented JSON file under the user's
-GitHub CLI configuration directory. It must not require a new third-party Go
-dependency. Built-in profiles must work without any configuration file.
-
 Unknown profiles, malformed configuration, and invalid combinations fail
 before repository changes are made. `--dry-run` prints the fully resolved
 settings, including which values came from the profile and which were
@@ -98,20 +94,20 @@ overridden.
 - Process repositories sequentially to limit resource use and make output
   deterministic.
 - Repositories without changes are reported as skipped.
-- Skip repositories with an active Git operation, unresolved conflicts, or
-  unsafe/uncommitted state that the selected workflow cannot preserve.
+- Repositories with an active Git operation, unresolved conflicts, or an
+  unsafe state are reported as failures; they are never reset or cleaned.
 - A failure in one repository is recorded and does not prevent independent
   repositories from being processed.
-- Print a final per-repository summary with success, skipped, and failed
-  states. Return a non-zero exit status if any repository failed.
+- Print a final batch summary with completed and skipped counts. Return a
+  non-zero exit status if any repository failed.
 - Never run `git reset`, `git clean`, force-push, branch overwrite, or
   destructive cleanup.
 
 ## Git and PR safety
 
-- Fetch remote state before deciding whether the base branch needs updating.
-- Only fast-forward a clean local default branch. Never merge or rebase
-  implicitly.
+- Verify the remote base ref and the local remote-tracking ref before
+  preparing an implicit PR. The extension does not fetch, merge, or rebase
+  automatically; update a stale local tracking ref yourself.
 - Create the work branch before repository-maintenance commands that modify
   tracked files, so generated changes are committed on the work branch.
 - Prepare the final diff only after all selected maintenance steps have run.
@@ -119,8 +115,9 @@ overridden.
   extension's snapshot-integrity guarantee.
 - Auto-merge being enabled is not the same as the PR being merged. Do not
   switch branches or report merge completion until GitHub confirms the merge.
-- Cleanup must not delete a local branch while it is checked out or while the
-  PR is still open.
+- An empty temporary branch created solely for a no-op Actions Lock run is
+  removed only after switching back to the original branch. The extension does
+  not delete a branch while it is checked out or while a PR is open.
 
 ## One-off operations are not profile behavior
 
