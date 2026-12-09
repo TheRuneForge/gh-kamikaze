@@ -359,18 +359,33 @@ func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, op
 
 func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	var root map[string]json.RawMessage
-	if err := json.Unmarshal(data, &root); err != nil { return Config{}, fmt.Errorf("parse config %s: %w", path, err) }
+	if err := json.Unmarshal(data, &root); err != nil {
+		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+	}
+
 	cfg := Config{Profiles: make(map[string]ProfileSettings)}
 	profilesRaw, ok := root["profiles"]
-	if !ok || string(profilesRaw) == "null" { return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path) }
+	if !ok || string(profilesRaw) == "null" {
+		return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path)
+	}
+
 	var profiles map[string]json.RawMessage
-	if err := json.Unmarshal(profilesRaw, &profiles); err != nil || profiles == nil { return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path) }
+	if err := json.Unmarshal(profilesRaw, &profiles); err != nil || profiles == nil {
+		return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path)
+	}
+
 	for name, rawSettings := range profiles {
-		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\r\n") { return Config{}, fmt.Errorf("invalid profile name %q in %s", name, path) }
+		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\\r\\n") {
+			return Config{}, fmt.Errorf("invalid profile name %q in %s", name, path)
+		}
+
 		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(rawSettings, &fields); err != nil || fields == nil { return Config{}, fmt.Errorf("parse config %s: profile %q must be an object", path, name) }
+		if err := json.Unmarshal(rawSettings, &fields); err != nil || fields == nil {
+			return Config{}, fmt.Errorf("parse config %s: profile %q must be an object", path, name)
+		}
+
 		rawValue, exists := fields["action_lock"]
-			enabled := false
+		enabled := false
 		if exists {
 			switch strings.TrimSpace(string(rawValue)) {
 			case "true":
@@ -379,8 +394,18 @@ func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, opti
 				enabled = false
 			default:
 				var resolveErr error
-				enabled, resolveErr = resolveInvalidBool("PROFILE."+name+".ACTION_LOCK", strings.TrimSpace(string(rawValue)), path, 0, in, out, options)
-				if resolveErr != nil { return Config{}, resolveErr }
+				enabled, resolveErr = resolveInvalidBool(
+					"PROFILE."+name+".ACTION_LOCK",
+					strings.TrimSpace(string(rawValue)),
+					path,
+					0,
+					in,
+					out,
+					options,
+				)
+				if resolveErr != nil {
+					return Config{}, resolveErr
+				}
 			}
 		}
 		cfg.Profiles[name] = ProfileSettings{ActionLock: enabled}
@@ -390,18 +415,38 @@ func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, opti
 
 func resolveInvalidBool(variable, value, path string, line int, in io.Reader, out io.Writer, options ConfigLoadOptions) (bool, error) {
 	location := path
-	if line > 0 { location = fmt.Sprintf("%s:%d", path, line) }
+	if line > 0 {
+		location = fmt.Sprintf("%s:%d", path, line)
+	}
+
 	if options.UseDefault {
-		if !options.Quiet { fmt.Fprintf(out, "[INFO] Invalid value for %s in %s; using false (default)\n", variable, location) }
+		if !options.Quiet {
+			fmt.Fprintf(out, "[INFO] Invalid value for %s in %s; using false (default)\\n", variable, location)
+		}
 		return false, nil
 	}
-	if options.NoInteractive { return false, fmt.Errorf("%s: variable %s has invalid value %q; expected true or false (default: false)", location, variable, value) }
-	fmt.Fprintf(out, "[WARNING] Variable found but value could not be interpreted:\n%s=%s\n\nAllowed values:\n  1. true\n  2. false (default)\n  3. Cancel\nSelect an option [1/2/3]: ", variable, value)
+	if options.NoInteractive {
+		return false, fmt.Errorf("%s: variable %s has invalid value %q; expected true or false (default: false)", location, variable, value)
+	}
+
+	fmt.Fprintf(out, "[WARNING] Variable found but value could not be interpreted:\\n%s=%s\\n\\nAllowed values:\\n  1. true\\n  2. false (default)\\n  3. Cancel\\nSelect an option [1/2/3]: ", variable, value)
 	reader, ok := in.(*bufio.Reader)
-	if !ok { reader = bufio.NewReader(in) }
-	choice, err := reader.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) { return false, fmt.Errorf("read value selection: %w", err) }
-	switch strings.TrimSpace(choice) { case "1": return true, nil; case "2": return false, nil; default: return false, fmt.Errorf("configuration value selection cancelled for %s; no files were changed", variable) }
+	if !ok {
+		reader = bufio.NewReader(in)
+	}
+	choice, err := reader.ReadString('\\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("read value selection: %w", err)
+	}
+
+	switch strings.TrimSpace(choice) {
+	case "1":
+		return true, nil
+	case "2":
+		return false, nil
+	default:
+		return false, fmt.Errorf("configuration value selection cancelled for %s; no files were changed", variable)
+	}
 }
 
 func splitAssignment(line string) (string, string, bool) {
