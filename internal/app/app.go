@@ -22,6 +22,7 @@ type Options struct {
 	All                bool
 	Root               string
 	ActionLock         bool
+	NoActionLock       bool
 	skipImporterUpdate bool
 	Message            string
 	AI          bool
