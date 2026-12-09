@@ -358,3 +358,12 @@ func TestConfigPromptsDisabledForNonTerminalInput(t *testing.T) {
 		t.Fatalf("non-terminal input received a prompt: %q", output.String())
 	}
 }
+
+
+func TestConfBooleanAcceptsOnlyTrueOrFalse(t *testing.T) {
+	_, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK=1\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true})
+	if err == nil { t.Fatal("numeric boolean shorthand must be rejected") }
+	cfg, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK=TRUE\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true})
+	if err != nil { t.Fatal(err) }
+	if !cfg.Profiles["release"].ActionLock { t.Fatal("case-insensitive true should be accepted") }
+}
