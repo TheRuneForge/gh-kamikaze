@@ -19,34 +19,31 @@ The Actions Lock extension creates or updates its lockfile when needed and does 
 
 ## Initialize the configuration
 
-Create the standard configuration file with all current defaults:
+Create both configuration files with all current defaults:
 
 ```sh
 gh kamikaze config init
 ```
 
-Use `--config PATH` to create it elsewhere. Parent directories are created as needed. The command uses exclusive file creation and refuses to overwrite an existing configuration. The generated JSON contains the `default` profile with `action_lock: false`; this is the current default because Actions Lock is opt-in.
+Use `--config PATH` to create it elsewhere. Parent directories are created as needed. The command uses exclusive file creation and refuses to overwrite an existing configuration. The command creates `config.json` and the companion `gh-kamikaze.conf`. The JSON file is the normalized representation used by the extension; the .conf file is the human-editable layer. Both contain the default profile with Actions Lock disabled.
 
 ## User-defined profiles
 
-Profiles are named by the user in the optional JSON configuration file:
+Profiles can be named in either configuration layer. The human-editable file is located at:
 
-`~/.config/gh/extensions/gh-kamikaze/config.json`
+`~/.config/gh/extensions/gh-kamikaze/gh-kamikaze.conf`
 
 Example:
 
-```json
-{
-  "profiles": {
-    "workflow-security": {
-      "action_lock": true
-    },
-    "routine": {
-      "action_lock": false
-    }
-  }
-}
+```ini
+# Enable Actions Lock for this profile.
+PROFILE.workflow-security.ACTION_LOCK=true
+
+# Keep Actions Lock disabled for routine maintenance.
+PROFILE.routine.ACTION_LOCK=false
 ```
+
+The same profile values are stored in `config.json` as JSON under `profiles`.
 
 Use a profile by name:
 
@@ -67,7 +64,7 @@ Settings are resolved in this order:
 
 CLI switches always win. For example, `--profile workflow-security --no-action-lock` disables Actions Lock for that run, while `--profile routine --action-lock` enables it.
 
-The configuration file is optional. If it does not exist, only the built-in `default` profile is available. Invalid JSON and unknown profile names produce an error before repository changes.
+Both files are optional. If neither exists, built-in defaults are used. If only one exists, the missing companion file is generated from it. If both exist but contain different values, the extension asks the user to choose: 1) import .conf into JSON, 2) export JSON into .conf, or 3) cancel. Ctrl+C also cancels. No source is chosen automatically. Missing defaults are added with an informational message; invalid values produce an error instead of being silently replaced. Whitespace around `=` is optional, and values may be unquoted, single-quoted, or double-quoted. Full-line and trailing `#` comments are supported. Existing comments are preserved when .conf is updated.
 
 ## Other reusable behavior
 
