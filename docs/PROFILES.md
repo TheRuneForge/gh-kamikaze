@@ -19,7 +19,6 @@ gh kamikaze --profile standard
 gh kamikaze --profile maintenance
 gh kamikaze --profile maintenance --all --dry-run
 gh kamikaze --profile maintenance --all --auto
-gh kamikaze --profile maintenance --actions-lock-init
 ```
 
 ### Global flags
@@ -31,8 +30,6 @@ gh kamikaze --profile maintenance --actions-lock-init
 | `--auto` | Skip interactive confirmation. Alias for the existing `--yes`. |
 | `--dry-run` | Print the resolved profile, repositories, steps, and proposed Git/PR actions without writing anything. |
 | `--no-auto-merge` | Create PRs but leave them open. |
-| `--actions-lock-init` | Explicitly permit creation of a missing Actions dependency lockfile. |
-| `--no-actions-lock` | Disable lockfile work, even if the selected profile normally enables it. |
 
 Existing flags such as `--message`, `--branch`, `--base`, `--remote`,
 `--draft`, and `--keep-branch` remain available. Explicit CLI values override
@@ -59,11 +56,9 @@ Adds repository workflow maintenance before the Git snapshot is prepared:
 1. Validate the repository and its Git state.
 2. Run `gh actions-importer update` once per CLI invocation, not once per
    repository. This updates the local CLI extension, not repository files.
-3. Inspect `.github/workflows/actions.lock`.
-   - If it exists, run `gh actions-lock` to refresh it.
-   - If it does not exist, skip it by default.
-   - Create it only when `--actions-lock-init` is explicitly supplied.
-   - `--no-actions-lock` always disables this step.
+3. Run `gh actions-lock` unconditionally. The command creates the lockfile
+   when it is missing, updates it when dependency pins have changed, and makes
+   no repository change when the existing lockfile is already current.
 4. Capture all resulting repository changes in the normal reviewed snapshot.
 5. Continue through the existing branch, commit, push, PR, and merge flow.
 
