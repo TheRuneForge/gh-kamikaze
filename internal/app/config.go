@@ -364,6 +364,9 @@ func renderConf(cfg Config, existing string) string {
 		canonical := canonicalConfKey(key)
 		value, known := values[canonical]
 		if !known {
+			if isProfileActionLockKey(key) {
+				continue
+			}
 			output.WriteString(line + "\n")
 			continue
 		}
@@ -390,6 +393,11 @@ func renderConf(cfg Config, existing string) string {
 		output.WriteString(key + "=" + values[key] + "\n")
 	}
 	return output.String()
+}
+
+func isProfileActionLockKey(key string) bool {
+	parts := strings.Split(strings.TrimSpace(key), ".")
+	return len(parts) >= 3 && strings.EqualFold(parts[0], "PROFILE") && strings.EqualFold(parts[len(parts)-1], "ACTION_LOCK")
 }
 
 func canonicalConfKey(key string) string {
