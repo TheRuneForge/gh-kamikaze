@@ -349,10 +349,16 @@ func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, op
 			cfg.Profiles[profile] = settings
 			continue
 		}
-		enabled, err := strconv.ParseBool(value)
-		if err != nil {
-			enabled, err = resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
-			if err != nil { return Config{}, err }
+		var enabled bool
+		switch strings.ToLower(value) {
+		case "true":
+			enabled = true
+		case "false":
+			enabled = false
+		default:
+			var resolveErr error
+			enabled, resolveErr = resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
+			if resolveErr != nil { return Config{}, resolveErr }
 		}
 		settings := cfg.Profiles[profile]
 		settings.ActionLock = enabled
