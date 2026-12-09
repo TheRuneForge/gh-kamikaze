@@ -362,16 +362,17 @@ func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, opti
 	if err := json.Unmarshal(data, &root); err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
 	}
+	if root == nil {
+		return Config{}, fmt.Errorf("parse config %s: top-level value must be an object", path)
+	}
 
 	cfg := Config{Profiles: make(map[string]ProfileSettings)}
 	profilesRaw, ok := root["profiles"]
-	if !ok || string(profilesRaw) == "null" {
-		return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path)
-	}
-
-	var profiles map[string]json.RawMessage
-	if err := json.Unmarshal(profilesRaw, &profiles); err != nil || profiles == nil {
-		return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path)
+	profiles := make(map[string]json.RawMessage)
+	if ok && string(profilesRaw) != "null" {
+		if err := json.Unmarshal(profilesRaw, &profiles); err != nil || profiles == nil {
+			return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path)
+		}
 	}
 
 	for name, rawSettings := range profiles {
