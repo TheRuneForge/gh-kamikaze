@@ -1,135 +1,70 @@
-# Workflow profiles and maintenance orchestration
+# Workflow profiles and optional maintenance
 
-> Built-in workflow profiles and their current CLI behavior.
+## Actions Lock is opt-in
 
-## Goals
-
-- Replace long, repetitive flag combinations with named profiles.
-- Keep the existing guarded working-tree-to-PR behavior as the default.
-- Make maintenance steps explicit, ordered, idempotent where possible, and
-  reviewable before any commit or push.
-- Support running the same profile across multiple local repositories.
-- Keep one-off file operations out of reusable profiles.
-
-## CLI shape
+Actions Lock is never run by the default workflow. Enable it directly:
 
 ```sh
-gh kamikaze
-gh kamikaze --profile standard
-gh kamikaze --profile maintenance
-gh kamikaze --profile maintenance --all --dry-run
-gh kamikaze --profile maintenance --all --auto
+gh kamikaze --action-lock
+gh kamikaze -al
+gh kamikaze --all --action-lock --dry-run
 ```
 
-### Global flags
+When enabled, the extension runs these commands in order:
 
-| Flag | Meaning |
-|---|---|
-| `--profile NAME` | Select a named profile. Defaults to `standard`. |
-| `--all` | Run sequentially in all eligible local repositories discovered under the configured repository roots. |
-| `--auto` | Skip interactive confirmation. Alias for the existing `--yes`. |
-| `--dry-run` | Print the resolved profile, repositories, steps, and proposed Git/PR actions without writing anything. |
-| `--no-auto-merge` | Create PRs but leave them open. |
+1. `gh actions-importer update` (once per invocation; once for a batch).
+2. `gh actions-lock` in each selected repository.
 
-Existing flags such as `--message`, `--branch`, `--base`, `--remote`,
-`--draft`, and `--keep-branch` remain available. Explicit CLI values override
-profile defaults. Conflicting options must fail with a clear error rather than
-silently choosing one.
+The Actions Lock extension creates or updates its lockfile when needed and does nothing when it is already current. The generated changes are included in the normal reviewed Git snapshot. The extension does not inspect lockfile existence or hand-write lockfiles.
 
-## Built-in profiles
+## User-defined profiles
 
-### `standard`
+Profiles are named by the user in the optional JSON configuration file:
 
-Preserves the current extension behavior:
+`~/.config/gh-kamikaze/config.json`
 
-- Inspect the current repository and working tree.
-- Generate a local Conventional Commit message unless one is supplied.
-- Create a new non-existing work branch.
-- Commit the reviewed working-tree snapshot, push, create a PR, and enable
-  squash auto-merge unless disabled.
-- Do not run Actions Importer or Actions Lock maintenance.
+Example:
 
-### `maintenance`
+```json
+{
+  "profiles": {
+    "workflow-security": {
+      "action_lock": true
+    },
+    "routine": {
+      "action_lock": false
+    }
+  }
+}
+```
 
-Adds repository workflow maintenance before the Git snapshot is prepared:
+Use a profile by name:
 
-1. Validate the repository and its Git state.
-2. Run `gh actions-importer update` once per CLI invocation, not once per
-   repository. This updates the local CLI extension, not repository files.
-3. Run `gh actions-lock` unconditionally. The command creates the lockfile
-   when it is missing, updates it when dependency pins have changed, and makes
-   no repository change when the existing lockfile is already current.
-4. Capture all resulting repository changes in the normal reviewed snapshot.
-5. Continue through the existing branch, commit, push, PR, and merge flow.
+```sh
+gh kamikaze --profile workflow-security
+gh kamikaze --profile routine
+```
 
-The extension invokes the installed Actions Lock GitHub CLI extension and
-propagates any failure. It never hand-writes the lockfile or treats a failed
-command as success.
+The built-in `default` profile adds no optional maintenance steps. There are no fixed profile names beyond `default`; users may define names that fit their own workflow. An alternate configuration file can be selected with `--config PATH`.
 
-## Profile resolution
+## Precedence
 
-Resolution order, from lowest to highest precedence:
+Settings are resolved in this order:
 
-1. Built-in profile defaults.
-2. Explicit command-line flags.
+1. Built-in defaults.
+2. The selected profile in the configuration file.
+3. Explicit command-line switches.
 
-There is currently no user-defined profile configuration file; only the built-in profiles are supported.
+CLI switches always win. For example, `--profile workflow-security --no-action-lock` disables Actions Lock for that run, while `--profile routine --action-lock` enables it.
 
-Unknown profiles fail before repository changes are made. `--dry-run`
-prints the selected profile, maintenance actions, and proposed Git/PR plan.
+The configuration file is optional. If it does not exist, only the built-in `default` profile is available. Invalid JSON and unknown profile names produce an error before repository changes.
 
-## Multi-repository behavior
+## Other reusable behavior
 
-- `--all` operates only on local Git repositories found beneath configured
-  repository roots; it does not clone repositories or search arbitrary disks.
-- Repository roots must be configurable. A sensible default is
-  `~/github`, matching the user's existing local repository layout.
-- Process repositories sequentially to limit resource use and make output
-  deterministic.
-- Repositories without changes are reported as skipped.
-- Repositories with an active Git operation, unresolved conflicts, or an
-  unsafe state are reported as failures; they are never reset or cleaned.
-- A failure in one repository is recorded and does not prevent independent
-  repositories from being processed.
-- Print a final batch summary with completed, skipped, and failed counts. Return
-  a non-zero exit status if any repository failed.
-- Never run `git reset`, `git clean`, force-push, branch overwrite, or
-  destructive cleanup.
+- `--all` processes local repositories sequentially beneath `--root` (default `~/github`); it never clones repositories.
+- One-off file operations, such as deleting selected workflow files or copying a repository-specific workflow, remain ordinary working-tree changes and are not embedded in profiles.
+- Repositories without changes are skipped. Batch runs continue after individual repository failures and report completed, skipped, and failed counts.
 
-## Git and PR safety
+## Safety
 
-- Verify the remote base ref and the local remote-tracking ref before
-  preparing an implicit PR. The extension does not fetch, merge, or rebase
-  automatically; update a stale local tracking ref yourself.
-- Create the work branch before repository-maintenance commands that modify
-  tracked files, so generated changes are committed on the work branch.
-- Prepare the final diff only after all selected maintenance steps have run.
-- Recheck the staged snapshot before committing, preserving the existing
-  extension's snapshot-integrity guarantee.
-- Auto-merge being enabled is not the same as the PR being merged. Do not
-  switch branches or report merge completion until GitHub confirms the merge.
-- An empty temporary branch created solely for a no-op Actions Lock run is
-  removed only after switching back to the original branch. The extension does
-  not delete a branch while it is checked out or while a PR is open.
-
-## One-off operations are not profile behavior
-
-Ad hoc commands such as removing selected workflow files or copying a
-repository-specific `stale.yml` are ordinary user changes. They must not be
-hard-coded into a profile, the multi-repository runner, or maintenance
-orchestration.
-
-## Required tests before release
-
-- Profile defaults and CLI override precedence.
-- Unknown profile and invalid flag combinations.
-- Existing lockfile refresh; missing lockfile skip; explicit initial creation;
-  explicit disable.
-- Actions Importer update invoked once for a multi-repository run.
-- Maintenance-generated changes included in the final commit snapshot.
-- Dry-run performs no writes and reports the fully resolved plan.
-- Multi-repository processing is sequential and continues after an individual
-  repository failure.
-- Dirty trees, active Git operations, conflicts, stale bases, and existing
-  branch names remain protected.
-- Auto-merge pending versus actually merged is reported accurately.
+Profiles only select optional workflow behavior; they do not bypass the normal Git/PR safeguards. The extension does not reset, clean, force-push, overwrite branches, or silently discard working-tree changes. Review with `--dry-run` before using `--auto`.
