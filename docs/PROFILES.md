@@ -68,7 +68,8 @@ Both files are optional. If neither exists, built-in defaults are used. If only 
 
 ## Script and quiet modes
 
-- `--no-interactive` disables all prompts. If a decision is required, the command exits with an error.
+- Prompts are automatically disabled when standard input is not a terminal; scripted or redirected runs never wait for configuration input.
+- `--no-interactive` explicitly disables all prompts. If a decision is required, the command exits with an error.
 - `--quiet` and `--silent` are aliases: they disable prompts and informational output. Errors remain visible on stderr.
 - `--use-default` resolves missing, invalid, or conflicting configuration values using the setting's default. Conflicting boolean values resolve to `false` (the current default).
 - Structural errors (malformed JSON, invalid configuration structure, and file read/write errors) remain fatal; defaults must not hide them.
