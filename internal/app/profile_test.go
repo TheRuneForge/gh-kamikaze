@@ -195,3 +195,23 @@ func TestLoadConfigAddsMissingDefaultsAndReportsIt(t *testing.T) {
 		t.Fatalf("companion .conf file was not created: %v", err)
 	}
 }
+
+
+func TestLoadConfigReportsMissingSettingInsideExistingProfile(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false},"release":{}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	cfg, err := loadConfigWithIO(jsonPath, strings.NewReader(""), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Profiles["release"].ActionLock {
+		t.Fatal("missing boolean setting should receive its false default")
+	}
+	if !strings.Contains(output.String(), "Missing variable PROFILE.release.ACTION_LOCK; setting it to false") {
+		t.Fatalf("missing-setting message not printed: %s", output.String())
+	}
+}
