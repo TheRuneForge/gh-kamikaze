@@ -136,6 +136,13 @@ func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) 
 }
 
 func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	if inputFile, ok := in.(*os.File); ok && !isTerminal(inputFile) {
+		options.NoInteractive = true
+	}
+	if options.Quiet {
+		options.NoInteractive = true
+		out = io.Discard
+	}
 	if strings.TrimSpace(path) == "" {
 		var err error
 		path, err = DefaultConfigPath()
