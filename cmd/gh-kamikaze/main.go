@@ -115,6 +115,6 @@ func runConfigInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created configuration: %s\n", created)
+	fmt.Printf("Created configuration files:\n  %s\n  %s\n", created)
 	return nil
 }
