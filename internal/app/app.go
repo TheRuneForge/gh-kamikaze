@@ -20,8 +20,6 @@ type Options struct {
 	Profile            string
 	All                bool
 	Root               string
-	ActionsLockInit    bool
-	NoActionsLock      bool
 	skipImporterUpdate bool
 	Message            string
 	AI          bool
@@ -207,23 +205,13 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if err != nil {
 		return fmt.Errorf("read changed file paths: %w", err)
 	}
-	lockPath := filepath.Join(root, ".github", "workflows", "actions.lock")
-	_, lockStatErr := os.Stat(lockPath)
-	lockExists := lockStatErr == nil
-	runActionsLock := shouldRunActionsLock(opts.Profile, lockExists, opts.ActionsLockInit, opts.NoActionsLock)
-	if lockStatErr != nil && !errors.Is(lockStatErr, os.ErrNotExist) {
-		return fmt.Errorf("inspect Actions lockfile: %w", lockStatErr)
-	}
+	runActionsLock := opts.Profile == string(ProfileMaintenance)
 	if strings.TrimSpace(diff) == "" && !runActionsLock {
 		if opts.DryRun && opts.Profile == string(ProfileMaintenance) {
 			fmt.Fprintln(a.Out, "Dry run — no repository changes made")
 			fmt.Fprintln(a.Out, "Profile: maintenance")
 			fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
-			if opts.NoActionsLock {
-				fmt.Fprintln(a.Out, "Actions Lock: disabled")
-			} else {
-				fmt.Fprintln(a.Out, "Actions Lock: skipped (missing lockfile; pass --actions-lock-init to create)")
-			}
+			fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
 			fmt.Fprintln(a.Out, "No repository changes; no branch, commit, or PR would be created.")
 			return nil
 		}
@@ -283,16 +271,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		fmt.Fprintf(a.Out, "Dry run — no repository changes made\n\nProfile: %s\nBase:   %s\nRemote: %s\nBranch: %s\n", opts.Profile, base, opts.Remote, branch)
 		if opts.Profile == string(ProfileMaintenance) {
 			fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
-			switch {
-			case opts.NoActionsLock:
-				fmt.Fprintln(a.Out, "Actions Lock: disabled")
-			case lockExists:
-				fmt.Fprintln(a.Out, "Actions Lock: refresh existing .github/workflows/actions.lock")
-			case opts.ActionsLockInit:
-				fmt.Fprintln(a.Out, "Actions Lock: create initial .github/workflows/actions.lock")
-			default:
-				fmt.Fprintln(a.Out, "Actions Lock: skipped (missing lockfile; pass --actions-lock-init to create)")
-			}
+			fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
 		}
 		fmt.Fprintf(a.Out, "\nCommit:\n%s\n\nChanges:\n", message)
 		stat, _ := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--stat")
@@ -333,7 +312,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		if _, err := ghOutput(ctx, root, "actions-lock"); err != nil {
 			return fmt.Errorf("Actions Lock failed on %s; branch and working tree are preserved: %w", branch, err)
 		}
-		fmt.Fprintln(a.Out, "✓ Actions lockfile refreshed")
+		fmt.Fprintln(a.Out, "✓ Actions Lock completed")
 		// Rebuild the temporary snapshot after maintenance so generated lockfile
 		// changes are included in the reviewed commit.
 		if _, err := gitOutput(ctx, root, indexEnv, "read-tree", "HEAD"); err != nil {
@@ -523,6 +502,3 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 // this as a skip rather than a failure.
 var ErrNoChanges = errors.New("working tree has no changes to commit")
 
-func shouldRunActionsLock(profile string, lockExists, initialize, disabled bool) bool {
-	return profile == string(ProfileMaintenance) && !disabled && (lockExists || initialize)
-}
