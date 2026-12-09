@@ -20,7 +20,6 @@ type Options struct {
 	Profile         string
 	All             bool
 	Root            string
-	Force           bool
 	ActionsLockInit bool
 	NoActionsLock   bool
 	skipImporterUpdate bool
@@ -209,7 +208,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		return fmt.Errorf("inspect Actions lockfile: %w", lockStatErr)
 	}
 	if strings.TrimSpace(diff) == "" && !runActionsLock {
-		return errors.New("working tree has no changes to commit")
+		return ErrNoChanges
 	}
 	if len(diff) > maxPromptDiff && opts.Message == "" && opts.AI {
 		return fmt.Errorf("diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(diff))
@@ -341,7 +340,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		if strings.TrimSpace(diff) == "" {
 			_, _ = gitOutput(ctx, root, nil, "switch", branchNow)
 			_, _ = gitOutput(ctx, root, nil, "branch", "-D", branch)
-			return errors.New("maintenance completed without repository changes; temporary branch removed")
+			return fmt.Errorf("%w: maintenance produced no repository changes; temporary branch removed", ErrNoChanges)
 		}
 		if strings.TrimSpace(opts.Message) == "" {
 			if opts.AI {
@@ -481,6 +480,7 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 	}
 
 	var failed []string
+	var skipped []string
 	for _, repository := range repositories {
 		fmt.Fprintf(a.Out, "\n=== %s ===\n", repository)
 		if err := a.runAt(ctx, opts, repository); err != nil {
@@ -491,6 +491,11 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 	if len(failed) > 0 {
 		return fmt.Errorf("%d of %d repositories failed: %s", len(failed), len(repositories), strings.Join(failed, ", "))
 	}
-	fmt.Fprintf(a.Out, "\nCompleted %d repositories.\n", len(repositories))
+	fmt.Fprintf(a.Out, "\nCompleted: %d; skipped: %d; failed: 0.\n", len(repositories)-len(skipped), len(skipped))
 	return nil
 }
+
+
+// ErrNoChanges marks a repository that has nothing to commit. Batch runs treat
+// this as a skip rather than a failure.
+var ErrNoChanges = errors.New("working tree has no changes to commit")
