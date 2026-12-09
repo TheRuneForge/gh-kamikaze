@@ -25,6 +25,12 @@ type Config struct {
 	Profiles map[string]ProfileSettings `json:"profiles"`
 }
 
+type ConfigLoadOptions struct {
+	NoInteractive bool
+	Quiet bool
+	UseDefault bool
+}
+
 const defaultProfile = "default"
 
 // DefaultConfigPath returns the standard per-user JSON configuration path.
@@ -117,10 +123,19 @@ func writeExclusive(path string, data []byte) error {
 // LoadConfig reconciles the human-editable .conf file and the normalized JSON
 // file. If both exist and differ, the user explicitly chooses which is source.
 func LoadConfig(path string) (Config, error) {
-	return loadConfigWithIO(path, os.Stdin, os.Stdout)
+	return LoadConfigWithOptions(path, os.Stdin, os.Stdout, ConfigLoadOptions{})
+}
+
+func LoadConfigWithOptions(path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	if options.Quiet { options.NoInteractive = true; out = io.Discard }
+	return loadConfigWithIOOptions(path, in, out, options)
 }
 
 func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) {
+	return loadConfigWithIOOptions(path, in, out, ConfigLoadOptions{})
+}
+
+func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	if strings.TrimSpace(path) == "" {
 		var err error
 		path, err = DefaultConfigPath()
@@ -147,19 +162,15 @@ func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) 
 
 	var jsonCfg, confCfg Config
 	if jsonExists {
-		if err := json.Unmarshal(jsonData, &jsonCfg); err != nil {
-			return Config{}, fmt.Errorf("parse config %s: %w", path, err)
-		}
-		if err := validateConfig(jsonCfg, path); err != nil {
-			return Config{}, err
-		}
+		var err error
+		jsonCfg, err = parseJSONConfig(jsonData, path, in, out, options)
+		if err != nil { return Config{}, err }
+		if err := validateConfig(jsonCfg, path); err != nil { return Config{}, err }
 	}
 	if confExists {
 		var err error
-		confCfg, err = parseConf(string(confData), confPath)
-		if err != nil {
-			return Config{}, err
-		}
+		confCfg, err = parseConfWithOptions(string(confData), confPath, in, out, options)
+		if err != nil { return Config{}, err }
 	}
 
 	switch {
@@ -189,6 +200,19 @@ func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) 
 		fmt.Fprintln(out, "[INFO] Missing variable PROFILE.default.ACTION_LOCK; setting it to false")
 	}
 	if !reflect.DeepEqual(jsonCfg, confCfg) {
+		if options.UseDefault {
+			if !options.Quiet { fmt.Fprintln(out, "[INFO] Configuration conflict; conflicting values use false (default)") }
+			resolved := Config{Profiles: make(map[string]ProfileSettings)}
+			for name, left := range jsonCfg.Profiles {
+				if right, ok := confCfg.Profiles[name]; ok && left.ActionLock == right.ActionLock { resolved.Profiles[name] = left } else { resolved.Profiles[name] = ProfileSettings{} }
+			}
+			for name := range confCfg.Profiles { if _, ok := resolved.Profiles[name]; !ok { resolved.Profiles[name] = ProfileSettings{} } }
+			addMissingDefaults(&resolved, io.Discard)
+			if err := writeAtomic(path, mustEncodeConfig(resolved)); err != nil { return Config{}, err }
+			if err := writeAtomic(confPath, []byte(renderConf(resolved, string(confData)))); err != nil { return Config{}, err }
+			return resolved, nil
+		}
+		if options.NoInteractive { return Config{}, errors.New("configuration files differ; use --use-default to resolve without a prompt") }
 		fmt.Fprintln(out, "Configuration files differ:")
 		fmt.Fprintln(out, "1. Use gh-kamikaze.conf and overwrite config.json")
 		fmt.Fprintln(out, "2. Use config.json and update gh-kamikaze.conf")
@@ -279,6 +303,10 @@ func addMissingJSONDefaults(data []byte, cfg *Config, out io.Writer) bool {
 }
 
 func parseConf(contents, path string) (Config, error) {
+	return parseConfWithOptions(contents, path, os.Stdin, os.Stdout, ConfigLoadOptions{})
+}
+
+func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	cfg := Config{Profiles: make(map[string]ProfileSettings)}
 	seen := make(map[string]bool)
 	scanner := bufio.NewScanner(strings.NewReader(contents))
@@ -310,7 +338,8 @@ func parseConf(contents, path string) (Config, error) {
 		}
 		enabled, err := strconv.ParseBool(value)
 		if err != nil {
-			return Config{}, fmt.Errorf("parse %s:%d: %s must be true or false", path, lineNo, canonical)
+			enabled, err = resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
+			if err != nil { return Config{}, err }
 		}
 		settings := cfg.Profiles[profile]
 		settings.ActionLock = enabled
@@ -320,6 +349,47 @@ func parseConf(contents, path string) (Config, error) {
 		return Config{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(data, &root); err != nil { return Config{}, fmt.Errorf("parse config %s: %w", path, err) }
+	cfg := Config{Profiles: make(map[string]ProfileSettings)}
+	profilesRaw, ok := root["profiles"]
+	if !ok || string(profilesRaw) == "null" { return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path) }
+	var profiles map[string]json.RawMessage
+	if err := json.Unmarshal(profilesRaw, &profiles); err != nil || profiles == nil { return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path) }
+	for name, rawSettings := range profiles {
+		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\\r\\n") { return Config{}, fmt.Errorf("invalid profile name %q in %s", name, path) }
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rawSettings, &fields); err != nil || fields == nil { return Config{}, fmt.Errorf("parse config %s: profile %q must be an object", path, name) }
+		rawValue, exists := fields["action_lock"]
+		enabled := false
+		if exists {
+			if err := json.Unmarshal(rawValue, &enabled); err != nil {
+				var resolveErr error
+				enabled, resolveErr = resolveInvalidBool("PROFILE."+name+".ACTION_LOCK", strings.TrimSpace(string(rawValue)), path, 0, in, out, options)
+				if resolveErr != nil { return Config{}, resolveErr }
+			}
+		}
+		cfg.Profiles[name] = ProfileSettings{ActionLock: enabled}
+	}
+	addMissingDefaults(&cfg, io.Discard)
+	return cfg, nil
+}
+
+func resolveInvalidBool(variable, value, path string, line int, in io.Reader, out io.Writer, options ConfigLoadOptions) (bool, error) {
+	location := path
+	if line > 0 { location = fmt.Sprintf("%s:%d", path, line) }
+	if options.UseDefault {
+		if !options.Quiet { fmt.Fprintf(out, "[INFO] Invalid value for %s in %s; using false (default)\\n", variable, location) }
+		return false, nil
+	}
+	if options.NoInteractive { return false, fmt.Errorf("%s: variable %s has invalid value %q; expected true or false (default: false)", location, variable, value) }
+	fmt.Fprintf(out, "[WARNING] Variable found but value could not be interpreted:\\n%s=%s\\n\\nAllowed values:\\n  1. true\\n  2. false (default)\\n  3. Cancel\\nSelect an option [1/2/3]: ", variable, value)
+	choice, err := bufio.NewReader(in).ReadString('\\n')
+	if err != nil && !errors.Is(err, io.EOF) { return false, fmt.Errorf("read value selection: %w", err) }
+	switch strings.TrimSpace(choice) { case "1": return true, nil; case "2": return false, nil; default: return false, fmt.Errorf("configuration value selection cancelled for %s; no files were changed", variable) }
 }
 
 func splitAssignment(line string) (string, string, bool) {
