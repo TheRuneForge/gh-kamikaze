@@ -80,10 +80,8 @@ Resolution order, from lowest to highest precedence:
 
 There is currently no user-defined profile configuration file; only the built-in profiles are supported.
 
-Unknown profiles, malformed configuration, and invalid combinations fail
-before repository changes are made. `--dry-run` prints the fully resolved
-settings, including which values came from the profile and which were
-overridden.
+Unknown profiles fail before repository changes are made. `--dry-run`
+prints the selected profile, maintenance actions, and proposed Git/PR plan.
 
 ## Multi-repository behavior
 
@@ -98,8 +96,8 @@ overridden.
   unsafe state are reported as failures; they are never reset or cleaned.
 - A failure in one repository is recorded and does not prevent independent
   repositories from being processed.
-- Print a final batch summary with completed and skipped counts. Return a
-  non-zero exit status if any repository failed.
+- Print a final batch summary with completed, skipped, and failed counts. Return
+  a non-zero exit status if any repository failed.
 - Never run `git reset`, `git clean`, force-push, branch overwrite, or
   destructive cleanup.
 
