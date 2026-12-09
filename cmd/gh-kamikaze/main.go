@@ -23,9 +23,13 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("kamikaze", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var opts app.Options
-	fs.StringVar(&opts.Profile, "profile", "standard", "workflow profile: standard or maintenance")
+	fs.StringVar(&opts.Profile, "profile", "default", "select a built-in or user-defined workflow profile")
+	fs.StringVar(&opts.Config, "config", "", "configuration file (default: ~/.config/gh-kamikaze/config.json)")
 	fs.BoolVar(&opts.All, "all", false, "run sequentially in local repositories beneath --root")
 	fs.StringVar(&opts.Root, "root", "", "repository discovery root for --all (default: ~/github)")
+	fs.BoolVar(&opts.ActionLock, "action-lock", false, "run gh actions-importer update followed by gh actions-lock")
+	fs.BoolVar(&opts.ActionLock, "al", false, "short alias for --action-lock")
+	fs.BoolVar(&opts.NoActionLock, "no-action-lock", false, "disable Actions Lock even when selected by the profile")
 	fs.StringVar(&opts.Message, "message", "", "commit message (bypasses generation)")
 	fs.BoolVar(&opts.AI, "ai", false, "use the optional Claude Code CLI to generate the commit message")
 	fs.StringVar(&opts.Branch, "branch", "", "explicit branch name (default: kamikaze/<commit-subject>)")
@@ -39,7 +43,7 @@ func run(args []string) error {
 	fs.BoolVar(&opts.KeepBranch, "keep-branch", false, "do not ask GitHub to delete the branch after merge")
 	fs.BoolVar(&opts.Version, "version", false, "print version")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "gh kamikaze — from working tree to pull request\n\nUsage:\n  gh kamikaze [flags]\n\nFlags:\n")
+		fmt.Fprintf(fs.Output(), "gh kamikaze — from working tree to pull request\n\nUsage:\n  gh kamikaze [flags]\n\nProfiles:\n  --profile NAME selects a profile from config.json. The built-in 'default' profile adds no maintenance steps.\n  User-defined profiles may enable optional steps such as Actions Lock.\n\nConfiguration:\n  ~/.config/gh-kamikaze/config.json is optional. Profile settings provide defaults; explicit CLI flags override them.\n\nActions Lock:\n  -al, --action-lock runs 'gh actions-importer update' and then 'gh actions-lock'.\n  --no-action-lock disables it, including when enabled by the selected profile.\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -54,6 +58,34 @@ func run(args []string) error {
 	if opts.Version {
 		fmt.Println(version)
 		return nil
+	}
+	actionLockSet := false
+	noActionLockSet := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "action-lock", "al":
+			actionLockSet = true
+		case "no-action-lock":
+			noActionLockSet = true
+		}
+	})
+	if actionLockSet && noActionLockSet {
+		return fmt.Errorf("--action-lock and --no-action-lock cannot be used together")
+	}
+	cfg, err := app.LoadConfig(opts.Config)
+	if err != nil {
+		return err
+	}
+	profile, err := app.ResolveProfile(opts.Profile, cfg.Profiles)
+	if err != nil {
+		return err
+	}
+	opts.ActionLock = profile.ActionLock
+	if actionLockSet {
+		opts.ActionLock = true
+	}
+	if noActionLockSet {
+		opts.ActionLock = false
 	}
 	return app.New().Run(context.Background(), opts)
 }
