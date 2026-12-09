@@ -64,7 +64,7 @@ The local build creates the root executable that GitHub CLI expects for a locall
 
 ## Profiles
 
-The default `standard` profile preserves the original working-tree-to-PR flow. The `maintenance` profile additionally updates the local Actions Importer extension once per invocation and refreshes `.github/workflows/actions.lock` when it already exists. A missing lockfile is skipped unless `--actions-lock-init` is explicitly supplied. `--no-actions-lock` disables that step.
+The default `standard` profile preserves the original working-tree-to-PR flow. The `maintenance` profile runs `gh actions-importer update` once per invocation, followed by `gh actions-lock`. Actions Lock creates a missing lockfile, updates it when dependencies have changed, and does nothing when it is already current.
 
 Use `--all` to process local repositories sequentially beneath `~/github` (or a path supplied with `--root`). Repositories with no changes are skipped; failures are reported while the remaining repositories continue.
 
@@ -83,8 +83,6 @@ gh kamikaze --profile maintenance --all --dry-run
 # Run maintenance across all local repositories without prompts
 gh kamikaze --profile maintenance --all --auto
 
-# Explicitly create an initial Actions lockfile
-gh kamikaze --profile maintenance --actions-lock-init
 ```
 
 ## Flags
@@ -95,8 +93,6 @@ gh kamikaze --profile maintenance --actions-lock-init
 | `--all` | `false` | Process local repositories sequentially beneath `--root`. |
 | `--root` | `~/github` | Repository discovery root used with `--all`. |
 | `--auto` | `false` | Alias for `--yes`; skip confirmation prompts. |
-| `--actions-lock-init` | `false` | Explicitly allow creation of a missing Actions lockfile in the maintenance profile. |
-| `--no-actions-lock` | `false` | Disable Actions lockfile refresh/creation. |
 | `--dry-run` | `false` | Show the planned operation without changing the repository. |
 | `--yes` | `false` | Skip the interactive confirmation. Useful for deliberate automation. |
 | `--message` | generated locally | Supply the full commit message and bypass generation. |
