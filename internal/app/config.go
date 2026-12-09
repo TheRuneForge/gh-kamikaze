@@ -164,7 +164,7 @@ func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) 
 
 	switch {
 	case jsonExists && !confExists:
-		addMissingDefaults(&jsonCfg, out)
+		addMissingJSONDefaults(jsonData, &jsonCfg, out)
 		if err := writeAtomic(confPath, []byte(renderConf(jsonCfg, ""))); err != nil {
 			return Config{}, err
 		}
@@ -183,8 +183,11 @@ func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) 
 		return confCfg, nil
 	}
 
-	jsonMissing := addMissingDefaults(&jsonCfg, out)
-	confMissing := addMissingDefaults(&confCfg, out)
+	jsonMissing := addMissingJSONDefaults(jsonData, &jsonCfg, out)
+	confMissing := addMissingDefaults(&confCfg, io.Discard)
+	if confMissing && !jsonMissing {
+		fmt.Fprintln(out, "[INFO] Missing variable PROFILE.default.ACTION_LOCK; setting it to false")
+	}
 	if !reflect.DeepEqual(jsonCfg, confCfg) {
 		fmt.Fprintln(out, "Configuration files differ:")
 		fmt.Fprintln(out, "1. Use gh-kamikaze.conf and overwrite config.json")
@@ -250,6 +253,26 @@ func addMissingDefaults(cfg *Config, out io.Writer) bool {
 	if _, ok := cfg.Profiles[defaultProfile]; !ok {
 		fmt.Fprintln(out, "[INFO] Missing variable PROFILE.default.ACTION_LOCK; setting it to false")
 		cfg.Profiles[defaultProfile] = ProfileSettings{ActionLock: false}
+		changed = true
+	}
+	return changed
+}
+
+func addMissingJSONDefaults(data []byte, cfg *Config, out io.Writer) bool {
+	var raw struct {
+		Profiles map[string]map[string]json.RawMessage `json:"profiles"`
+	}
+	_ = json.Unmarshal(data, &raw)
+	changed := addMissingDefaults(cfg, out)
+	for name, settings := range cfg.Profiles {
+		if _, ok := raw.Profiles[name]["action_lock"]; ok {
+			continue
+		}
+		if name != defaultProfile || raw.Profiles[name] != nil {
+			fmt.Fprintf(out, "[INFO] Missing variable PROFILE.%s.ACTION_LOCK; setting it to false\n", name)
+		}
+		settings.ActionLock = false
+		cfg.Profiles[name] = settings
 		changed = true
 	}
 	return changed
