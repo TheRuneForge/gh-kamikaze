@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -73,6 +74,9 @@ func TestInitConfigCreatesDefaultsAndDoesNotOverwrite(t *testing.T) {
 	if settings, ok := cfg.Profiles["default"]; !ok || settings.ActionLock {
 		t.Fatalf("default profile = %+v, present = %v; want present with Actions Lock disabled", settings, ok)
 	}
+	if _, err := os.Stat(DefaultConfPath(path)); err != nil {
+		t.Fatalf("expected companion .conf file: %v", err)
+	}
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -86,5 +90,108 @@ func TestInitConfigCreatesDefaultsAndDoesNotOverwrite(t *testing.T) {
 	}
 	if string(after) != string(before) {
 		t.Fatal("existing config was modified")
+	}
+}
+
+
+func TestParseConfAcceptsFormattingVariants(t *testing.T) {
+	variants := []string{
+		"PROFILE.default.ACTION_LOCK=false",
+		"PROFILE.default.ACTION_LOCK = false",
+		"PROFILE.default.ACTION_LOCK=\"false\"",
+		"PROFILE.default.ACTION_LOCK = \"false\"",
+		"PROFILE.default.ACTION_LOCK='false'",
+		"PROFILE.default.ACTION_LOCK = 'false'",
+		"PROFILE.default.ACTION_LOCK = 'false' # comment",
+	}
+	for _, variant := range variants {
+		t.Run(variant, func(t *testing.T) {
+			cfg, err := parseConf("# setting\n"+variant+"\n", "test.conf")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if settings, ok := cfg.Profiles["default"]; !ok || settings.ActionLock {
+				t.Fatalf("parsed settings = %+v, present = %v; want false", settings, ok)
+			}
+		})
+	}
+}
+
+func TestLoadConfigConfWinsWhenSelected(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := DefaultConfPath(jsonPath)
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK = 'true' # keep this comment\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	cfg, err := loadConfigWithIO(jsonPath, strings.NewReader("1\n"), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Profiles["default"].ActionLock {
+		t.Fatal("expected .conf value to win")
+	}
+	jsonData, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(jsonData), `"action_lock": true`) {
+		t.Fatalf("JSON was not updated from .conf: %s", jsonData)
+	}
+	confData, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(confData), "# keep this comment") {
+		t.Fatalf("existing comment was not preserved: %s", confData)
+	}
+}
+
+func TestLoadConfigCancelDoesNotModifyFiles(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := DefaultConfPath(jsonPath)
+	jsonBefore := []byte(`{"profiles":{"default":{"action_lock":false}}}`)
+	confBefore := []byte("PROFILE.default.ACTION_LOCK=true\n")
+	if err := os.WriteFile(jsonPath, jsonBefore, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, confBefore, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := loadConfigWithIO(jsonPath, strings.NewReader("3\n"), &strings.Builder{})
+	if err == nil {
+		t.Fatal("expected cancellation error")
+	}
+	jsonAfter, _ := os.ReadFile(jsonPath)
+	confAfter, _ := os.ReadFile(confPath)
+	if string(jsonAfter) != string(jsonBefore) || string(confAfter) != string(confBefore) {
+		t.Fatal("files changed after cancellation")
+	}
+}
+
+func TestLoadConfigAddsMissingDefaultsAndReportsIt(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	cfg, err := loadConfigWithIO(jsonPath, strings.NewReader(""), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Profiles["default"]; !ok {
+		t.Fatal("missing default profile was not added")
+	}
+	if !strings.Contains(output.String(), "Missing variable PROFILE.default.ACTION_LOCK; setting it to false") {
+		t.Fatalf("missing-default message not printed: %s", output.String())
+	}
+	if _, err := os.Stat(DefaultConfPath(jsonPath)); err != nil {
+		t.Fatalf("companion .conf file was not created: %v", err)
 	}
 }
