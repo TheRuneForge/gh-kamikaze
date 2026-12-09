@@ -215,3 +215,53 @@ func TestLoadConfigReportsMissingSettingInsideExistingProfile(t *testing.T) {
 		t.Fatalf("missing-setting message not printed: %s", output.String())
 	}
 }
+
+
+func TestLoadConfigJSONWinsWhenSelected(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := DefaultConfPath(jsonPath)
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":true}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, []byte("# preserve this note\nPROFILE.default.ACTION_LOCK=false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfigWithIO(jsonPath, strings.NewReader("2\n"), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Profiles["default"].ActionLock {
+		t.Fatal("expected JSON value to win")
+	}
+	confData, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(confData), "PROFILE.default.ACTION_LOCK=true") || !strings.Contains(string(confData), "# preserve this note") {
+		t.Fatalf("conf was not updated while preserving its comment: %s", confData)
+	}
+}
+
+func TestLoadConfigConfOnlyCreatesJSONAndAddsDefaults(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := DefaultConfPath(jsonPath)
+	if err := os.WriteFile(confPath, []byte("PROFILE.release.ACTION_LOCK='true'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	cfg, err := loadConfigWithIO(jsonPath, strings.NewReader(""), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Profiles["release"].ActionLock {
+		t.Fatal("conf profile value was not imported")
+	}
+	if _, ok := cfg.Profiles["default"]; !ok {
+		t.Fatal("missing default profile was not added")
+	}
+	if _, err := os.Stat(jsonPath); err != nil {
+		t.Fatalf("JSON companion file was not created: %v", err)
+	}
+}
