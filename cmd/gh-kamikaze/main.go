@@ -34,7 +34,6 @@ func run(args []string) error {
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "show the proposed operation without changing the repository")
 	fs.BoolVar(&opts.Yes, "yes", false, "skip the confirmation prompt")
 	fs.BoolVar(&opts.Yes, "auto", false, "alias for --yes; skip the confirmation prompt")
-	fs.BoolVar(&opts.Force, "force", false, "force-refresh an existing Actions lockfile; never bypass Git safety checks")
 	fs.BoolVar(&opts.ActionsLockInit, "actions-lock-init", false, "explicitly allow creating a missing Actions lockfile")
 	fs.BoolVar(&opts.NoActionsLock, "no-actions-lock", false, "skip Actions lockfile work")
 	fs.BoolVar(&opts.NoAutoMerge, "no-auto-merge", false, "create the PR but do not enable auto-merge")
