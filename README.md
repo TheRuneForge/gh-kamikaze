@@ -62,34 +62,55 @@ gh extension install .
 
 The local build creates the root executable that GitHub CLI expects for a locally installed precompiled extension. The binary is ignored by Git.
 
-## Profiles
+## Profiles and optional maintenance
 
-The default `standard` profile preserves the original working-tree-to-PR flow. The `maintenance` profile runs `gh actions-importer update` once per invocation, followed by `gh actions-lock`. Actions Lock creates a missing lockfile, updates it when dependencies have changed, and does nothing when it is already current.
-
-Use `--all` to process local repositories sequentially beneath `~/github` (or a path supplied with `--root`). Repositories with no changes are skipped; failures are reported while the remaining repositories continue.
-
-Examples:
+Actions Lock is **not** part of the default workflow. Enable it explicitly with either spelling:
 
 ```sh
-# Normal single-repository workflow
-gh kamikaze
-
-# Maintenance workflow for the current repository
-gh kamikaze --profile maintenance
-
-# Preview maintenance across local repositories
-gh kamikaze --profile maintenance --all --dry-run
-
-# Run maintenance across all local repositories without prompts
-gh kamikaze --profile maintenance --all --auto
-
+gh kamikaze --action-lock
+gh kamikaze -al
 ```
+
+This runs `gh actions-importer update` followed by `gh actions-lock`. The importer update runs once per invocation (once for `--all`); Actions Lock runs in each selected repository. The Actions Lock extension creates or updates the lockfile only when needed.
+
+Profiles are user-defined in the optional JSON file `~/.config/gh-kamikaze/config.json`:
+
+```json
+{
+  "profiles": {
+    "workflow-security": {
+      "action_lock": true
+    },
+    "routine": {
+      "action_lock": false
+    }
+  }
+}
+```
+
+Use them by name:
+
+```sh
+gh kamikaze --profile workflow-security
+gh kamikaze --profile routine
+gh kamikaze --profile workflow-security --no-action-lock
+gh kamikaze --profile routine --action-lock
+```
+
+The built-in `default` profile adds no optional steps. Choose any profile names you want. Use `--config PATH` to read another configuration file. Configuration is optional; without it, only `default` is available.
+
+Precedence is: built-in defaults, then the selected config profile, then explicit CLI switches. CLI switches always win. `--no-action-lock` disables a profile's Actions Lock setting; `--action-lock` (or `-al`) enables it.
+
+Use `--all` to process local repositories sequentially beneath `~/github` (or a path supplied with `--root`). Repositories with no changes are skipped; failures are reported while the remaining repositories continue. One-off file operations such as removing selected workflow files or copying a repository-specific `stale.yml` remain ordinary working-tree changes and are not built into profiles.
 
 ## Flags
 
 | Flag | Default | Description |
 |---|---|---|
-| `--profile` | `standard` | Select `standard` or `maintenance`. |
+| `--profile` | `default` | Select the built-in default or a user-defined profile. |
+| `--config` | `~/.config/gh-kamikaze/config.json` | Optional JSON configuration file containing named profiles. |
+| `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
+| `--no-action-lock` | `false` | Disable Actions Lock, overriding the selected profile. |
 | `--all` | `false` | Process local repositories sequentially beneath `--root`. |
 | `--root` | `~/github` | Repository discovery root used with `--all`. |
 | `--auto` | `false` | Alias for `--yes`; skip confirmation prompts. |
@@ -113,6 +134,12 @@ gh kamikaze --dry-run
 
 # Run without an interactive confirmation
 gh kamikaze --auto
+
+# Run Actions Lock explicitly
+gh kamikaze -al --dry-run
+
+# Use a custom profile and override its setting for this run
+gh kamikaze --profile workflow-security --no-action-lock
 
 # Opt in to Claude Code for a more descriptive generated message
 gh kamikaze --ai
