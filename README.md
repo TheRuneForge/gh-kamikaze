@@ -124,7 +124,7 @@ gh kamikaze --profile workflow-security --no-action-lock
 gh kamikaze --profile routine --action-lock
 ```
 
-The built-in `default` profile adds no optional steps. Choose any profile names you want. Use `--config PATH` to read another configuration file. Configuration is optional; without it, only `default` is available.
+The built-in `default` profile adds no optional steps. Choose any profile names you want. Use `--config PATH` to read another configuration file. Configuration is optional; without either file, built-in defaults are used.
 
 Precedence is: built-in defaults, then the selected config profile, then explicit CLI switches. CLI switches always win. `--no-action-lock` disables a profile's Actions Lock setting; `--action-lock` (or `-al`) enables it.
 
@@ -134,7 +134,7 @@ Use `--all` to process local repositories sequentially beneath `~/github` (or a 
 
 | Flag | Default | Description |
 |---|---|---|
-| `config init` | — | Create the default config file with all current defaults; refuses to overwrite. |
+| `config init` | — | Create both `gh-kamikaze.conf` and `config.json` with all current defaults; refuses to overwrite. |
 | `--profile` | `default` | Select the built-in default or a user-defined profile. |
 | `--config` | `~/.config/gh/extensions/gh-kamikaze/config.json` | JSON configuration path; `gh-kamikaze.conf` is stored beside it. |
 | `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
