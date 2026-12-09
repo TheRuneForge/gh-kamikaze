@@ -33,6 +33,10 @@ func run(args []string) error {
 	fs.BoolVar(&opts.ActionLock, "action-lock", false, "run gh actions-importer update followed by gh actions-lock")
 	fs.BoolVar(&opts.ActionLock, "al", false, "short alias for --action-lock")
 	fs.BoolVar(&opts.NoActionLock, "no-action-lock", false, "disable Actions Lock even when selected by the profile")
+	fs.BoolVar(&opts.NoInteractive, "no-interactive", false, "disable all prompts; fail when a decision is required")
+	fs.BoolVar(&opts.Quiet, "quiet", false, "disable prompts and informational output; errors remain visible")
+	fs.BoolVar(&opts.Quiet, "silent", false, "alias for --quiet")
+	fs.BoolVar(&opts.UseDefault, "use-default", false, "use defaults for missing, invalid, or conflicting configuration values")
 	fs.StringVar(&opts.Message, "message", "", "commit message (bypasses generation)")
 	fs.BoolVar(&opts.AI, "ai", false, "use the optional Claude Code CLI to generate the commit message")
 	fs.StringVar(&opts.Branch, "branch", "", "explicit branch name (default: kamikaze/<commit-subject>)")
@@ -75,7 +79,8 @@ func run(args []string) error {
 	if actionLockSet && noActionLockSet {
 		return fmt.Errorf("--action-lock and --no-action-lock cannot be used together")
 	}
-	cfg, err := app.LoadConfig(opts.Config)
+	if opts.Quiet || opts.UseDefault { opts.NoInteractive = true }
+	cfg, err := app.LoadConfigWithOptions(opts.Config, os.Stdin, os.Stdout, app.ConfigLoadOptions{NoInteractive: opts.NoInteractive, Quiet: opts.Quiet, UseDefault: opts.UseDefault})
 	if err != nil {
 		return err
 	}
