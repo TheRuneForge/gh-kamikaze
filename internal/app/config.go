@@ -161,15 +161,16 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	}
 
 	var jsonCfg, confCfg Config
+	reader := bufio.NewReader(in)
 	if jsonExists {
 		var err error
-		jsonCfg, err = parseJSONConfig(jsonData, path, in, out, options)
+		jsonCfg, err = parseJSONConfig(jsonData, path, reader, out, options)
 		if err != nil { return Config{}, err }
 		if err := validateConfig(jsonCfg, path); err != nil { return Config{}, err }
 	}
 	if confExists {
 		var err error
-		confCfg, err = parseConfWithOptions(string(confData), confPath, in, out, options)
+		confCfg, err = parseConfWithOptions(string(confData), confPath, reader, out, options)
 		if err != nil { return Config{}, err }
 	}
 
@@ -218,7 +219,6 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 		fmt.Fprintln(out, "2. Use config.json and update gh-kamikaze.conf")
 		fmt.Fprintln(out, "3. Cancel")
 		fmt.Fprint(out, "Select an option [1/2/3]: ")
-		reader := bufio.NewReader(in)
 		choice, err := reader.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return Config{}, fmt.Errorf("read configuration choice: %w", err)
@@ -392,7 +392,9 @@ func resolveInvalidBool(variable, value, path string, line int, in io.Reader, ou
 	}
 	if options.NoInteractive { return false, fmt.Errorf("%s: variable %s has invalid value %q; expected true or false (default: false)", location, variable, value) }
 	fmt.Fprintf(out, "[WARNING] Variable found but value could not be interpreted:\n%s=%s\n\nAllowed values:\n  1. true\n  2. false (default)\n  3. Cancel\nSelect an option [1/2/3]: ", variable, value)
-	choice, err := bufio.NewReader(in).ReadString('\n')
+	reader, ok := in.(*bufio.Reader)
+	if !ok { reader = bufio.NewReader(in) }
+	choice, err := reader.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) { return false, fmt.Errorf("read value selection: %w", err) }
 	switch strings.TrimSpace(choice) { case "1": return true, nil; case "2": return false, nil; default: return false, fmt.Errorf("configuration value selection cancelled for %s; no files were changed", variable) }
 }
