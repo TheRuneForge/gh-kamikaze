@@ -370,9 +370,14 @@ func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, opti
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(rawSettings, &fields); err != nil || fields == nil { return Config{}, fmt.Errorf("parse config %s: profile %q must be an object", path, name) }
 		rawValue, exists := fields["action_lock"]
-		enabled := false
+			enabled := false
 		if exists {
-			if err := json.Unmarshal(rawValue, &enabled); err != nil {
+			switch strings.TrimSpace(string(rawValue)) {
+			case "true":
+				enabled = true
+			case "false":
+				enabled = false
+			default:
 				var resolveErr error
 				enabled, resolveErr = resolveInvalidBool("PROFILE."+name+".ACTION_LOCK", strings.TrimSpace(string(rawValue)), path, 0, in, out, options)
 				if resolveErr != nil { return Config{}, resolveErr }
