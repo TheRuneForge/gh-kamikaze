@@ -1,8 +1,6 @@
 # Workflow profiles and maintenance orchestration
 
-> Status: implementation contract for `feat/profiles-maintenance-workflow`.
-> This document describes the intended behavior. It does not claim that the CLI
-> already implements these options.
+> Built-in workflow profiles and their current CLI behavior.
 
 ## Goals
 
@@ -31,7 +29,6 @@ gh kamikaze --profile maintenance --actions-lock-init
 | `--profile NAME` | Select a named profile. Defaults to `standard`. |
 | `--all` | Run sequentially in all eligible local repositories discovered under the configured repository roots. |
 | `--auto` | Skip interactive confirmation. Alias for the existing `--yes`. |
-| `--force` | Re-run explicitly selected maintenance steps even when their normal change-detection says they are up to date. Never bypass safety checks or overwrite Git refs. |
 | `--dry-run` | Print the resolved profile, repositories, steps, and proposed Git/PR actions without writing anything. |
 | `--no-auto-merge` | Create PRs but leave them open. |
 | `--actions-lock-init` | Explicitly permit creation of a missing Actions dependency lockfile. |
@@ -70,17 +67,18 @@ Adds repository workflow maintenance before the Git snapshot is prepared:
 4. Capture all resulting repository changes in the normal reviewed snapshot.
 5. Continue through the existing branch, commit, push, PR, and merge flow.
 
-The extension must verify the installed Actions Lock command and its supported
-behavior before invoking it. It must not hand-write the lockfile or infer that
-a failed command succeeded.
+The extension invokes the installed Actions Lock GitHub CLI extension and
+propagates any failure. It never hand-writes the lockfile or treats a failed
+command as success.
 
 ## Profile resolution
 
 Resolution order, from lowest to highest precedence:
 
 1. Built-in profile defaults.
-2. Optional user configuration defaults.
-3. Explicit command-line flags.
+2. Explicit command-line flags.
+
+There is currently no user-defined profile configuration file; only the built-in profiles are supported.
 
 User configuration should be a small, documented JSON file under the user's
 GitHub CLI configuration directory. It must not require a new third-party Go
@@ -99,7 +97,7 @@ overridden.
   `~/github`, matching the user's existing local repository layout.
 - Process repositories sequentially to limit resource use and make output
   deterministic.
-- Skip archived repositories when that status is available from GitHub.
+- Repositories without changes are reported as skipped.
 - Skip repositories with an active Git operation, unresolved conflicts, or
   unsafe/uncommitted state that the selected workflow cannot preserve.
 - A failure in one repository is recorded and does not prevent independent
