@@ -336,3 +336,25 @@ func TestMalformedQuotedConfValueCanUseDefault(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if cfg.Profiles["release"].ActionLock { t.Fatal("malformed quoted value should use false default") }
 }
+
+
+func TestConfigPromptsDisabledForNonTerminalInput(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := DefaultConfPath(jsonPath)
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=true\n"), 0600); err != nil { t.Fatal(err) }
+	inputPath := filepath.Join(dir, "stdin")
+	if err := os.WriteFile(inputPath, nil, 0600); err != nil { t.Fatal(err) }
+	input, err := os.Open(inputPath)
+	if err != nil { t.Fatal(err) }
+	defer input.Close()
+	var output strings.Builder
+	_, err = loadConfigWithIOOptions(jsonPath, input, &output, ConfigLoadOptions{})
+	if err == nil || !strings.Contains(err.Error(), "--use-default") {
+		t.Fatalf("expected non-interactive conflict error, got %v", err)
+	}
+	if strings.Contains(output.String(), "Select an option") {
+		t.Fatalf("non-terminal input received a prompt: %q", output.String())
+	}
+}
