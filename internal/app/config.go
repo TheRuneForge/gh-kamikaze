@@ -26,7 +26,7 @@ func DefaultConfigPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve config directory: %w", err)
 	}
-	return filepath.Join(home, ".config", "gh-kamikaze", "config.json"), nil
+	return filepath.Join(home, ".config", "gh", "extensions", "gh-kamikaze", "config.json"), nil
 }
 
 // InitConfig creates a complete configuration populated with the current
@@ -119,5 +119,5 @@ func ResolveProfile(name string, profiles map[string]ProfileSettings) (ProfileSe
 	if name == "default" {
 		return ProfileSettings{}, nil
 	}
-	return ProfileSettings{}, fmt.Errorf("unknown profile %q; define it in ~/.config/gh-kamikaze/config.json or select --profile default", name)
+	return ProfileSettings{}, fmt.Errorf("unknown profile %q; define it in ~/.config/gh/extensions/gh-kamikaze/config.json or select --profile default", name)
 }
