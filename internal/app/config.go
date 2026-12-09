@@ -309,7 +309,8 @@ func splitAssignment(line string) (string, string, bool) {
 }
 
 func unquoteValue(raw string) (string, error) {
-	value := strings.TrimSpace(raw)
+	value, _ := splitValueComment(strings.TrimSpace(raw))
+	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", errors.New("configuration value cannot be empty")
 	}
@@ -319,8 +320,6 @@ func unquoteValue(raw string) (string, error) {
 			return "", errors.New("unterminated quoted value")
 		}
 		value = value[1 : len(value)-1]
-	} else if i := strings.Index(value, " #"); i >= 0 {
-		value = strings.TrimSpace(value[:i])
 	}
 	return value, nil
 }
