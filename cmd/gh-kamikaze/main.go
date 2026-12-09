@@ -79,7 +79,7 @@ func run(args []string) error {
 	if actionLockSet && noActionLockSet {
 		return fmt.Errorf("--action-lock and --no-action-lock cannot be used together")
 	}
-	if opts.Quiet || opts.UseDefault { opts.NoInteractive = true }
+	if opts.Quiet { opts.NoInteractive = true }
 	cfg, err := app.LoadConfigWithOptions(opts.Config, os.Stdin, os.Stdout, app.ConfigLoadOptions{NoInteractive: opts.NoInteractive, Quiet: opts.Quiet, UseDefault: opts.UseDefault})
 	if err != nil {
 		return err
