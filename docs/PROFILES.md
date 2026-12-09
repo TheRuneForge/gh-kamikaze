@@ -31,7 +31,7 @@ Use `--config PATH` to create it elsewhere. Parent directories are created as ne
 
 Profiles are named by the user in the optional JSON configuration file:
 
-`~/.config/gh-kamikaze/config.json`
+`~/.config/gh/extensions/gh-kamikaze/config.json`
 
 Example:
 
