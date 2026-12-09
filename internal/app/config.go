@@ -238,7 +238,7 @@ func mustEncodeConfig(cfg Config) []byte {
 
 func validateConfig(cfg Config, path string) error {
 	for name := range cfg.Profiles {
-		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\\r\\n") {
+		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\r\n") {
 			return fmt.Errorf("invalid profile name %q in %s", name, path)
 		}
 	}
@@ -296,7 +296,7 @@ func parseConf(contents, path string) (Config, error) {
 			return Config{}, fmt.Errorf("parse %s:%d: unknown configuration variable %q", path, lineNo, key)
 		}
 		profile := strings.TrimSpace(strings.Join(parts[1:len(parts)-1], "."))
-		if profile == "" || strings.ContainsAny(profile, "=\\r\\n") {
+		if profile == "" || strings.ContainsAny(profile, "=\r\n") {
 			return Config{}, fmt.Errorf("parse %s:%d: invalid profile name %q", path, lineNo, profile)
 		}
 		canonical := "PROFILE." + profile + ".ACTION_LOCK"
