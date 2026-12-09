@@ -73,7 +73,7 @@ gh kamikaze -al
 
 This runs `gh actions-importer update` followed by `gh actions-lock`. The importer update runs once per invocation (once for `--all`); Actions Lock runs in each selected repository. The Actions Lock extension creates or updates the lockfile only when needed.
 
-Initialize the configuration file with all current defaults (the command creates parent directories and never overwrites an existing file):
+Initialize both configuration layers with all current defaults (the command creates parent directories and never overwrites existing files):
 
 ```sh
 gh kamikaze config init
@@ -81,9 +81,24 @@ gh kamikaze config init
 gh kamikaze config init --config ~/.config/gh-kamikaze/work.json
 ```
 
-The generated file includes the built-in `default` profile and every currently configurable profile setting. Actions Lock defaults to disabled. You can edit the file to add named profiles.
+The command creates two files beside each other:
 
-Profiles are user-defined in the optional JSON file `~/.config/gh/extensions/gh-kamikaze/config.json`:
+- `gh-kamikaze.conf`: human-editable variables with comments.
+- `config.json`: normalized JSON read by the extension.
+
+Actions Lock defaults to disabled. You can add named profiles in either file.
+
+Profiles can be defined in either configuration layer. The editable `gh-kamikaze.conf` uses one variable per line. Each profile's Actions Lock setting is represented by a dotted variable path:
+
+```ini
+# Enable Actions Lock for this profile.
+PROFILE.workflow-security.ACTION_LOCK=true
+
+# Keep Actions Lock disabled for routine maintenance.
+PROFILE.routine.ACTION_LOCK=false
+```
+
+The same settings in `config.json` are represented as JSON:
 
 ```json
 {
@@ -97,6 +112,8 @@ Profiles are user-defined in the optional JSON file `~/.config/gh/extensions/gh-
   }
 }
 ```
+
+Whitespace around `=` is optional. Values may be unquoted, single-quoted, or double-quoted. Full-line and trailing `#` comments are supported. When both files differ, the extension asks whether to use `.conf`, use JSON, or cancel. It never silently chooses a source. Missing defaults are added and reported; invalid values cause an error rather than being silently replaced. Existing comments are preserved when the files are updated.
 
 Use them by name:
 
@@ -119,7 +136,7 @@ Use `--all` to process local repositories sequentially beneath `~/github` (or a 
 |---|---|---|
 | `config init` | — | Create the default config file with all current defaults; refuses to overwrite. |
 | `--profile` | `default` | Select the built-in default or a user-defined profile. |
-| `--config` | `~/.config/gh/extensions/gh-kamikaze/config.json` | Optional JSON configuration file containing named profiles. |
+| `--config` | `~/.config/gh/extensions/gh-kamikaze/config.json` | JSON configuration path; `gh-kamikaze.conf` is stored beside it. |
 | `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
 | `--no-action-lock` | `false` | Disable Actions Lock, overriding the selected profile. |
 | `--all` | `false` | Process local repositories sequentially beneath `--root`. |
