@@ -99,7 +99,7 @@ func runConfigInit(args []string) error {
 	path := fs.String("config", "", "configuration file to create (default: ~/.config/gh-kamikaze/config.json)")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Create the gh-kamikaze configuration file with all current defaults.")
-		fmt.Fprintln(fs.Output(), "\\nUsage:\\n  gh kamikaze config init [--config PATH]")
+		fmt.Fprintln(fs.Output(), "\nUsage:\n  gh kamikaze config init [--config PATH]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -115,6 +115,6 @@ func runConfigInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created configuration: %s\\n", created)
+	fmt.Printf("Created configuration: %s\n", created)
 	return nil
 }
