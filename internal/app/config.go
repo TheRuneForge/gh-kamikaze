@@ -164,9 +164,7 @@ func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) 
 
 	switch {
 	case jsonExists && !confExists:
-		if err := addMissingDefaults(&jsonCfg, out); err != nil {
-			return Config{}, err
-		}
+		addMissingDefaults(&jsonCfg, out)
 		if err := writeAtomic(confPath, []byte(renderConf(jsonCfg, ""))); err != nil {
 			return Config{}, err
 		}
@@ -175,9 +173,7 @@ func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) 
 		}
 		return jsonCfg, nil
 	case confExists && !jsonExists:
-		if err := addMissingDefaults(&confCfg, out); err != nil {
-			return Config{}, err
-		}
+		addMissingDefaults(&confCfg, out)
 		if err := writeAtomic(path, mustEncodeConfig(confCfg)); err != nil {
 			return Config{}, err
 		}
