@@ -113,7 +113,9 @@ The same settings in `config.json` are represented as JSON:
 }
 ```
 
-Whitespace around `=` is optional. Values may be unquoted, single-quoted, or double-quoted. Full-line and trailing `#` comments are supported. When both files differ, the extension asks whether to use `.conf`, use JSON, or cancel. It never silently chooses a source. Missing defaults are added and reported; invalid values cause an error rather than being silently replaced. Existing comments are preserved when the files are updated.
+Whitespace around `=` is optional. Values may be unquoted, single-quoted, or double-quoted. Full-line and trailing `#` comments are supported. When both files differ, the extension asks whether to use `.conf`, use JSON, or cancel. It never silently chooses a source. Missing defaults are added and reported; invalid values cause an error rather than being silently replaced. In interactive mode, an invalid boolean value offers `true`, `false (default)`, or cancel. Existing comments are preserved when the files are updated.
+
+For scripts, use `--no-interactive` to disable prompts while retaining normal output; a decision that cannot be made safely returns an error. Use `--quiet` (or `--silent`) to disable prompts and informational output while keeping errors on stderr. Add `--use-default` to recover from missing, invalid, or conflicting configuration values using their defaults. Structural errors such as malformed JSON and file I/O failures remain fatal. `--use-default` does not approve the Git/PR operation; use `--yes` separately when that operation should run unattended.
 
 Use them by name:
 
@@ -139,6 +141,9 @@ Use `--all` to process local repositories sequentially beneath `~/github` (or a 
 | `--config` | `~/.config/gh/extensions/gh-kamikaze/config.json` | JSON configuration path; `gh-kamikaze.conf` is stored beside it. |
 | `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
 | `--no-action-lock` | `false` | Disable Actions Lock, overriding the selected profile. |
+| `--no-interactive` | `false` | Disable prompts; fail if a decision is required. |
+| `--quiet`, `--silent` | `false` | Disable prompts and informational output; errors remain visible. |
+| `--use-default` | `false` | Use defaults for missing, invalid, or conflicting configuration values. |
 | `--all` | `false` | Process local repositories sequentially beneath `--root`. |
 | `--root` | `~/github` | Repository discovery root used with `--all`. |
 | `--auto` | `false` | Alias for `--yes`; skip confirmation prompts. |
@@ -162,6 +167,12 @@ gh kamikaze --dry-run
 
 # Run without an interactive confirmation
 gh kamikaze --auto
+
+# Script mode: no prompts; fail if configuration needs a decision
+gh kamikaze --no-interactive --yes
+
+# Quiet script mode with recoverable config errors falling back to defaults
+gh kamikaze --quiet --use-default --yes
 
 # Run Actions Lock explicitly
 gh kamikaze -al --dry-run
