@@ -98,7 +98,7 @@ func runConfigInit(args []string) error {
 	fs.SetOutput(os.Stderr)
 	path := fs.String("config", "", "configuration file to create (default: ~/.config/gh/extensions/gh-kamikaze/config.json)")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Create the gh-kamikaze configuration file with all current defaults.")
+		fmt.Fprintln(fs.Output(), "Create gh-kamikaze.conf and config.json with all current defaults.")
 		fmt.Fprintln(fs.Output(), "\nUsage:\n  gh kamikaze config init [--config PATH]")
 		fs.PrintDefaults()
 	}
