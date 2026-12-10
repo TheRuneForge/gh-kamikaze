@@ -421,25 +421,15 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	return nil
 }
 
-// RunAll processes local repositories sequentially beneath --root (default
-// ~/github). It never clones repositories and continues after per-repository
-// failures so independent work can complete.
+// RunAll processes local repositories sequentially beneath ~/github. It never
+// clones repositories and continues after per-repository failures so independent
+// work can complete. The discovery root is intentionally fixed.
 func (a *App) RunAll(ctx context.Context, opts Options) error {
-	root := strings.TrimSpace(opts.Root)
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("resolve home directory: %w", err)
-		}
-		root = filepath.Join(home, "github")
-	} else if strings.HasPrefix(root, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("resolve home directory: %w", err)
-		}
-		root = filepath.Join(home, strings.TrimPrefix(root, "~/"))
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("resolve home directory: %w", err)
 	}
-	root, err := filepath.Abs(root)
+	root, err := filepath.Abs(filepath.Join(home, "github"))
 	if err != nil {
 		return fmt.Errorf("resolve repository root: %w", err)
 	}
