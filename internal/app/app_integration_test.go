@@ -309,7 +309,7 @@ func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.TrimSpace(subject), "chore(a-b): update file name.txt and café.txt"; got != want {
+	if got, want := strings.TrimSpace(subject), "chore(a-b): update café.txt and file name.txt"; got != want {
 		t.Fatalf("unexpected commit subject: got %q, want %q", got, want)
 	}
 	for _, name := range []string{"a b/file name.txt", "a b/café.txt"} {

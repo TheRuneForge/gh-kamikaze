@@ -63,7 +63,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
     echo "### Build environment"
     echo
-    echo "- Record: `$output`"
+    printf -- '- Record: `%s`\n' "$output"
     grep -E '^(Recorded at|Git commit:|Git ref:|Workflow SHA:|Runner OS:|Runner architecture:|Runner image OS:|Runner image version:|Package count:)' "$output" | sed 's/^/- /'
     echo
     echo "The complete package inventory is included in the environment record."
