@@ -129,7 +129,7 @@ func runConfigInit(args []string) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	created, err := app.InitConfig(*path)
+	_, err := app.InitConfig(*path)
 	if err != nil {
 		return err
 	}
