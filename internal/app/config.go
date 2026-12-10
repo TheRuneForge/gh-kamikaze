@@ -171,7 +171,7 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 		}
 	}
 	path = filepath.Clean(path)
-	confPath := DefaultConfPath(path)
+	confPath := defaultConfPath(path)
 	writeConfig := func(target string, data []byte) error {
 		if options.DryRun {
 			return nil
