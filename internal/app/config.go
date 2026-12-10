@@ -128,7 +128,10 @@ func LoadConfig(path string) (Config, error) {
 }
 
 func LoadConfigWithOptions(path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
-	if options.Quiet { options.NoInteractive = true; out = io.Discard }
+	if options.Quiet {
+		options.NoInteractive = true
+		out = io.Discard
+	}
 	return loadConfigWithIOOptions(path, in, out, options)
 }
 
@@ -179,13 +182,19 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	if jsonExists {
 		var err error
 		jsonCfg, err = parseJSONConfig(jsonData, path, reader, out, options)
-		if err != nil { return Config{}, err }
-		if err := validateConfig(jsonCfg, path); err != nil { return Config{}, err }
+		if err != nil {
+			return Config{}, err
+		}
+		if err := validateConfig(jsonCfg, path); err != nil {
+			return Config{}, err
+		}
 	}
 	if confExists {
 		var err error
 		confCfg, err = parseConfWithOptions(string(confData), confPath, reader, out, options)
-		if err != nil { return Config{}, err }
+		if err != nil {
+			return Config{}, err
+		}
 	}
 
 	switch {
@@ -216,18 +225,33 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	}
 	if !reflect.DeepEqual(jsonCfg, confCfg) {
 		if options.UseDefault {
-			if !options.Quiet { fmt.Fprintln(out, "[INFO] Configuration conflict; conflicting values use false (default)") }
+			if !options.Quiet {
+				fmt.Fprintln(out, "[INFO] Configuration conflict
+				conflicting values use false (default)")
+			}
 			resolved := Config{Profiles: make(map[string]ProfileSettings)}
 			for name, left := range jsonCfg.Profiles {
-				if right, ok := confCfg.Profiles[name]; ok && left.ActionLock == right.ActionLock { resolved.Profiles[name] = left } else { resolved.Profiles[name] = ProfileSettings{} }
+				if right, ok := confCfg.Profiles[name]; ok && left.ActionLock == right.ActionLock {
+					resolved.Profiles[name] = left } else { resolved.Profiles[name] = ProfileSettings{}
+				}
 			}
-			for name := range confCfg.Profiles { if _, ok := resolved.Profiles[name]; !ok { resolved.Profiles[name] = ProfileSettings{} } }
+			for name := range confCfg.Profiles {
+				if _, ok := resolved.Profiles[name]
+				!ok { resolved.Profiles[name] = ProfileSettings{} }
+			}
 			addMissingDefaults(&resolved, io.Discard)
-			if err := writeConfig(path, mustEncodeConfig(resolved)); err != nil { return Config{}, err }
-			if err := writeConfig(confPath, []byte(renderConf(resolved, string(confData)))); err != nil { return Config{}, err }
+			if err := writeConfig(path, mustEncodeConfig(resolved)); err != nil {
+				return Config{}, err
+			}
+			if err := writeConfig(confPath, []byte(renderConf(resolved, string(confData)))); err != nil {
+				return Config{}, err
+			}
 			return resolved, nil
 		}
-		if options.NoInteractive { return Config{}, errors.New("configuration files differ; use --use-default to resolve without a prompt") }
+		if options.NoInteractive {
+			return Config{}, errors.New("configuration files differ
+			use --use-default to resolve without a prompt")
+		}
 		fmt.Fprintln(out, "Configuration files differ:")
 		fmt.Fprintln(out, "1. Use gh-kamikaze.conf and overwrite config.json")
 		fmt.Fprintln(out, "2. Use config.json and update gh-kamikaze.conf")
@@ -350,7 +374,9 @@ func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, op
 		if err != nil {
 			value = rawValue
 			enabled, resolveErr := resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
-			if resolveErr != nil { return Config{}, resolveErr }
+			if resolveErr != nil {
+				return Config{}, resolveErr
+			}
 			settings := cfg.Profiles[profile]
 			settings.ActionLock = enabled
 			cfg.Profiles[profile] = settings
@@ -365,7 +391,9 @@ func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, op
 		default:
 			var resolveErr error
 			enabled, resolveErr = resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
-			if resolveErr != nil { return Config{}, resolveErr }
+			if resolveErr != nil {
+				return Config{}, resolveErr
+			}
 		}
 		settings := cfg.Profiles[profile]
 		settings.ActionLock = enabled
