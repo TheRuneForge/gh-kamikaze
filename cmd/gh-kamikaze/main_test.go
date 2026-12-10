@@ -41,3 +41,15 @@ func TestApplyProfileFlagsPreservesExplicitBooleans(t *testing.T) {
 		})
 	}
 }
+
+func TestCustomFilesystemPathsAreNotAccepted(t *testing.T) {
+	for _, args := range [][]string{
+		{"--config", "/tmp/other.json"},
+		{"--root", "/tmp/other-repositories"},
+		{"config", "init", "--config", "/tmp/other.json"},
+	} {
+		if err := run(args); err == nil {
+			t.Errorf("run(%v) unexpectedly accepted a custom filesystem path", args)
+		}
+	}
+}
