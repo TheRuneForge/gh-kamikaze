@@ -133,6 +133,6 @@ func runConfigInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created configuration files:\n  %q\n  %q\n", created, app.DefaultConfPath(created))
+	fmt.Println("Created configuration files successfully.")
 	return nil
 }
