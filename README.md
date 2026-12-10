@@ -78,7 +78,7 @@ Initialize both configuration layers with all current defaults (the command crea
 ```sh
 gh kamikaze config init
 # Or choose another path
-gh kamikaze config init --config ~/.config/gh-kamikaze/work.json
+gh kamikaze config init
 ```
 
 The command creates two files beside each other:
@@ -126,26 +126,26 @@ gh kamikaze --profile workflow-security --no-action-lock
 gh kamikaze --profile routine --action-lock
 ```
 
-The built-in `default` profile adds no optional steps. Choose any profile names you want. Use `--config PATH` to read another configuration file. Configuration is optional; without either file, built-in defaults are used.
+The built-in `default` profile adds no optional steps. Choose any profile names you want. Configuration is stored in the standard per-user directory (`~/.config/gh/extensions/gh-kamikaze/`). Configuration is optional; without either file, built-in defaults are used.
 
 Precedence is: built-in defaults, then the selected config profile, then explicit CLI switches. CLI switches always win. `--no-action-lock` disables a profile's Actions Lock setting; `--action-lock` (or `-al`) enables it.
 
-Use `--all` to process local repositories sequentially beneath `~/github` (or a path supplied with `--root`). Repositories with no changes are skipped; failures are reported while the remaining repositories continue. One-off file operations such as removing selected workflow files or copying a repository-specific `stale.yml` remain ordinary working-tree changes and are not built into profiles.
+Use `--all` to process local repositories sequentially beneath `~/github`. The discovery root is fixed to this directory so repository discovery cannot be redirected to an arbitrary filesystem path. Repositories with no changes are skipped; failures are reported while the remaining repositories continue. One-off file operations such as removing selected workflow files or copying a repository-specific `stale.yml` remain ordinary working-tree changes and are not built into profiles.
 
 ## Flags
 
 | Flag | Default | Description |
 |---|---|---|
-| `config init` | — | Create both `gh-kamikaze.conf` and `config.json` with all current defaults; refuses to overwrite. |
+| `config init` | — | Create both `gh-kamikaze.conf` and `config.json` in the standard per-user configuration directory; refuses to overwrite. |
 | `--profile` | `default` | Select the built-in default or a user-defined profile. |
-| `--config` | `~/.config/gh/extensions/gh-kamikaze/config.json` | JSON configuration path; `gh-kamikaze.conf` is stored beside it. |
+
 | `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
 | `--no-action-lock` | `false` | Disable Actions Lock, overriding the selected profile. |
 | `--no-interactive` | `false` | Disable prompts; fail if a decision is required. |
 | `--quiet`, `--silent` | `false` | Disable prompts and informational output; errors remain visible. |
 | `--use-default` | `false` | Use defaults for missing, invalid, or conflicting configuration values. |
-| `--all` | `false` | Process local repositories sequentially beneath `--root`. |
-| `--root` | `~/github` | Repository discovery root used with `--all`. |
+| `--all` | `false` | Process local repositories sequentially beneath `~/github`. |
+
 | `--auto` | `false` | Alias for `--yes`; skip confirmation prompts. |
 | `--dry-run` | `false` | Show the planned operation without changing the repository. |
 | `--yes` | `false` | Skip the interactive confirmation. Useful for deliberate automation. |
