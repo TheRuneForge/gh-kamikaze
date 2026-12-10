@@ -443,3 +443,30 @@ func TestLoadConfigDryRunDoesNotSynchronizeFiles(t *testing.T) {
 		t.Fatalf("dry-run created companion config; stat error = %v", err)
 	}
 }
+
+
+func TestLoadConfigPersistsResolvedInvalidValues(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := DefaultConfPath(jsonPath)
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=enabled\\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfigWithOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Profiles["default"].ActionLock {
+		t.Fatal("invalid value should resolve to false")
+	}
+	confData, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(confData), "PROFILE.default.ACTION_LOCK=false") {
+		t.Fatalf("repaired .conf value was not persisted: %s", confData)
+	}
+}
