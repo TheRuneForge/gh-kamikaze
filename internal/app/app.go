@@ -520,4 +520,3 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 // ErrNoChanges marks a repository that has nothing to commit. Batch runs treat
 // this as a skip rather than a failure.
 var ErrNoChanges = errors.New("working tree has no changes to commit")
-
