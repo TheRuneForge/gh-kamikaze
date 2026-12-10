@@ -417,7 +417,6 @@ func TestConfBooleanAcceptsOnlyTrueOrFalse(t *testing.T) {
 	}
 }
 
-
 func TestLoadConfigDryRunDoesNotSynchronizeFiles(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
@@ -444,7 +443,6 @@ func TestLoadConfigDryRunDoesNotSynchronizeFiles(t *testing.T) {
 	}
 }
 
-
 func TestLoadConfigPersistsResolvedInvalidValues(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
@@ -452,7 +450,7 @@ func TestLoadConfigPersistsResolvedInvalidValues(t *testing.T) {
 	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=enabled\\n"), 0600); err != nil {
+	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=enabled\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadConfigWithOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
