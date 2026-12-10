@@ -11,7 +11,9 @@ import (
 
 func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	repo, remote, bin := setupFixture(t)
-	if err := os.Remove(filepath.Join(bin, "claude")); err != nil { t.Fatal(err) }
+	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +277,6 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
-
 
 func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
 	repo, _, bin := setupFixture(t)
