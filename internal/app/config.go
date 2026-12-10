@@ -173,6 +173,8 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 
 	jsonExists := jsonErr == nil
 	confExists := confErr == nil
+	jsonRepaired := jsonExists && hasInvalidJSONBool(jsonData)
+	confRepaired := confExists && hasInvalidConfBool(string(confData))
 	if !jsonExists && !confExists {
 		return defaultConfig(), nil
 	}
@@ -283,7 +285,7 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 			return Config{}, errors.New("configuration synchronization cancelled; no files were changed")
 		}
 	}
-	if jsonMissing || confMissing {
+	if jsonMissing || confMissing || jsonRepaired || confRepaired {
 		if err := writeConfig(path, mustEncodeConfig(jsonCfg)); err != nil {
 			return Config{}, err
 		}
@@ -292,6 +294,56 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 		}
 	}
 	return jsonCfg, nil
+}
+
+
+func hasInvalidJSONBool(data []byte) bool {
+	var raw struct {
+		Profiles map[string]map[string]json.RawMessage `json:"profiles"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return false
+	}
+	for _, fields := range raw.Profiles {
+		value, ok := fields["action_lock"]
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(string(value)) {
+		case "true", "false":
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func hasInvalidConfBool(contents string) bool {
+	scanner := bufio.NewScanner(strings.NewReader(contents))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, rawValue, ok := splitAssignment(line)
+		if !ok {
+			continue
+		}
+		parts := strings.Split(key, ".")
+		if len(parts) < 3 || !strings.EqualFold(parts[0], "PROFILE") || !strings.EqualFold(parts[len(parts)-1], "ACTION_LOCK") {
+			continue
+		}
+		value, err := unquoteValue(rawValue)
+		if err != nil {
+			return true
+		}
+		switch strings.ToLower(value) {
+		case "true", "false":
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func mustEncodeConfig(cfg Config) []byte {
