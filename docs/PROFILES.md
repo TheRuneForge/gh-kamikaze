@@ -25,7 +25,7 @@ Create both configuration files with all current defaults:
 gh kamikaze config init
 ```
 
-Use `--config PATH` to create it elsewhere. Parent directories are created as needed. The command uses exclusive file creation and refuses to overwrite an existing configuration. The command creates `config.json` and the companion `gh-kamikaze.conf`. The JSON file is the normalized representation used by the extension; the .conf file is the human-editable layer. Both contain the default profile with Actions Lock disabled.
+Configuration is always created in the standard per-user directory (`~/.config/gh/extensions/gh-kamikaze/`). The command uses exclusive file creation and refuses to overwrite an existing configuration. The command creates `config.json` and the companion `gh-kamikaze.conf`. The JSON file is the normalized representation used by the extension; the .conf file is the human-editable layer. Both contain the default profile with Actions Lock disabled.
 
 ## User-defined profiles
 
@@ -52,7 +52,7 @@ gh kamikaze --profile workflow-security
 gh kamikaze --profile routine
 ```
 
-The built-in `default` profile adds no optional maintenance steps. There are no fixed profile names beyond `default`; users may define names that fit their own workflow. An alternate configuration file can be selected with `--config PATH`.
+The built-in `default` profile adds no optional maintenance steps. There are no fixed profile names beyond `default`; users may define names that fit their own workflow. 
 
 ## Precedence
 
@@ -84,7 +84,7 @@ gh kamikaze --quiet --use-default --yes
 
 ## Other reusable behavior
 
-- `--all` processes local repositories sequentially beneath `--root` (default `~/github`); it never clones repositories.
+- `--all` processes local repositories sequentially beneath the fixed `~/github` directory; it never clones repositories. A caller cannot redirect discovery to an arbitrary filesystem path.
 - One-off file operations, such as deleting selected workflow files or copying a repository-specific workflow, remain ordinary working-tree changes and are not embedded in profiles.
 - Repositories without changes are skipped. Batch runs continue after individual repository failures and report completed, skipped, and failed counts.
 
