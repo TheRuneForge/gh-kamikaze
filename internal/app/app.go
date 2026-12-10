@@ -204,6 +204,10 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if err != nil {
 		return fmt.Errorf("read changes: %w", err)
 	}
+	reviewedNonLockDiff, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3", "--", ".", ":(exclude).github/workflows/actions.lock")
+	if err != nil {
+		return fmt.Errorf("read reviewed changes excluding Actions Lock output: %w", err)
+	}
 	changedPathRecords, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--name-only", "-z")
 	if err != nil {
 		return fmt.Errorf("read changed file paths: %w", err)
@@ -324,6 +328,13 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		if _, err := gitOutput(ctx, root, indexEnv, "add", "-A"); err != nil {
 			return fmt.Errorf("stage maintenance snapshot: %w", err)
 		}
+		maintenanceNonLockDiff, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3", "--", ".", ":(exclude).github/workflows/actions.lock")
+		if err != nil {
+			return fmt.Errorf("verify reviewed files after Actions Lock: %w", err)
+		}
+		if maintenanceNonLockDiff != reviewedNonLockDiff {
+			return fmt.Errorf("working tree changed outside .github/workflows/actions.lock while Actions Lock ran; no commit was made. Review the current changes and rerun")
+		}
 		diff, err = gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3")
 		if err != nil {
 			return fmt.Errorf("read maintenance changes: %w", err)
@@ -334,14 +345,17 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		}
 		if strings.TrimSpace(diff) == "" {
 			if _, switchErr := gitOutput(ctx, root, nil, "switch", branchNow); switchErr != nil {
-				return fmt.Errorf("%w: maintenance produced no changes, and switching back to %s failed; temporary branch %s remains: %v", ErrNoChanges, branchNow, branch, switchErr)
+				return fmt.Errorf("maintenance produced no changes, and switching back to %s failed; temporary branch %s remains: %w", branchNow, branch, switchErr)
 			}
 			if _, deleteErr := gitOutput(ctx, root, nil, "branch", "-D", branch); deleteErr != nil {
-				return fmt.Errorf("%w: maintenance produced no changes; switched back to %s but could not remove temporary branch %s: %v", ErrNoChanges, branchNow, branch, deleteErr)
+				return fmt.Errorf("maintenance produced no changes; switched back to %s but could not remove temporary branch %s: %w", branchNow, branch, deleteErr)
 			}
 			return ErrNoChanges
 		}
 		if strings.TrimSpace(opts.Message) == "" {
+			if opts.AI && len(diff) > maxPromptDiff {
+				return fmt.Errorf("maintenance diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(diff))
+			}
 			if opts.AI {
 				message, err = generateAICommitMessage(ctx, diff)
 			} else {
@@ -479,6 +493,7 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 	}
 
 	var failed []string
+	var failureDetails []string
 	var skipped []string
 	for _, repository := range repositories {
 		fmt.Fprintf(a.Out, "\n=== %s ===\n", repository)
@@ -490,12 +505,13 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 			}
 			fmt.Fprintf(a.Out, "✗ %s: %v\n", repository, err)
 			failed = append(failed, repository)
+			failureDetails = append(failureDetails, fmt.Sprintf("%s: %v", repository, err))
 		}
 	}
 	completed := len(repositories) - len(skipped) - len(failed)
 	fmt.Fprintf(a.Out, "\nCompleted: %d; skipped: %d; failed: %d.\n", completed, len(skipped), len(failed))
 	if len(failed) > 0 {
-		return fmt.Errorf("%d of %d repositories failed: %s", len(failed), len(repositories), strings.Join(failed, ", "))
+		return fmt.Errorf("%d of %d repositories failed: %s", len(failed), len(repositories), strings.Join(failureDetails, "; "))
 	}
 	return nil
 }
