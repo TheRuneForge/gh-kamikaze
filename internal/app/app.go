@@ -18,9 +18,7 @@ import (
 // Options controls one complete working-tree-to-pull-request run.
 type Options struct {
 	Profile            string
-	Config             string
 	All                bool
-	Root               string
 	ActionLock         bool
 	NoActionLock       bool
 	NoInteractive      bool

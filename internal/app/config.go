@@ -11,8 +11,12 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
-	"strings"
 	"os/user"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
 )
 
 // ProfileSettings contains opt-in behavior bundled under a user-chosen name.
