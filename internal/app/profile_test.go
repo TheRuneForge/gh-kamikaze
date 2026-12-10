@@ -93,7 +93,6 @@ func TestInitConfigCreatesDefaultsAndDoesNotOverwrite(t *testing.T) {
 	}
 }
 
-
 func TestParseConfAcceptsFormattingVariants(t *testing.T) {
 	variants := []string{
 		"PROFILE.default.ACTION_LOCK=false",
@@ -196,7 +195,6 @@ func TestLoadConfigAddsMissingDefaultsAndReportsIt(t *testing.T) {
 	}
 }
 
-
 func TestLoadConfigReportsMissingSettingInsideExistingProfile(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
@@ -215,7 +213,6 @@ func TestLoadConfigReportsMissingSettingInsideExistingProfile(t *testing.T) {
 		t.Fatalf("missing-setting message not printed: %s", output.String())
 	}
 }
-
 
 func TestLoadConfigJSONWinsWhenSelected(t *testing.T) {
 	dir := t.TempDir()
@@ -266,66 +263,102 @@ func TestLoadConfigConfOnlyCreatesJSONAndAddsDefaults(t *testing.T) {
 	}
 }
 
-
 func TestInvalidConfValueCanBeSelectedInteractively(t *testing.T) {
 	cfg, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK=enabled\n", "test.conf", strings.NewReader("1\n"), &strings.Builder{}, ConfigLoadOptions{})
-	if err != nil { t.Fatal(err) }
-	if !cfg.Profiles["release"].ActionLock { t.Fatal("expected selected true value") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Profiles["release"].ActionLock {
+		t.Fatal("expected selected true value")
+	}
 }
 
 func TestInvalidConfValueUsesDefaultWithoutInteraction(t *testing.T) {
 	cfg, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK=enabled\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
-	if err != nil { t.Fatal(err) }
-	if cfg.Profiles["release"].ActionLock { t.Fatal("invalid value should fall back to false") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Profiles["release"].ActionLock {
+		t.Fatal("invalid value should fall back to false")
+	}
 }
 
 func TestInvalidConfValueFailsWhenNonInteractiveWithoutDefault(t *testing.T) {
 	_, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK=enabled\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true})
-	if err == nil { t.Fatal("expected invalid value error") }
+	if err == nil {
+		t.Fatal("expected invalid value error")
+	}
 }
 
 func TestInvalidJSONValueUsesDefault(t *testing.T) {
 	cfg, err := parseJSONConfig([]byte(`{"profiles":{"release":{"action_lock":"enabled"}}}`), "config.json", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
-	if err != nil { t.Fatal(err) }
-	if cfg.Profiles["release"].ActionLock { t.Fatal("invalid JSON value should fall back to false") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Profiles["release"].ActionLock {
+		t.Fatal("invalid JSON value should fall back to false")
+	}
 }
 
 func TestMalformedJSONRemainsFatalWithUseDefault(t *testing.T) {
 	_, err := parseJSONConfig([]byte(`{"profiles":`), "config.json", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
-	if err == nil { t.Fatal("malformed JSON must remain a hard error") }
+	if err == nil {
+		t.Fatal("malformed JSON must remain a hard error")
+	}
 }
 
 func TestQuietConfigLoadSuppressesOutputAndPrompts(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
 	confPath := DefaultConfPath(jsonPath)
-	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=true\n"), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var output strings.Builder
 	_, err := LoadConfigWithOptions(jsonPath, strings.NewReader(""), &output, ConfigLoadOptions{Quiet: true})
-	if err == nil { t.Fatal("quiet mode must fail rather than prompt on conflict") }
-	if output.Len() != 0 { t.Fatalf("quiet mode wrote output: %q", output.String()) }
+	if err == nil {
+		t.Fatal("quiet mode must fail rather than prompt on conflict")
+	}
+	if output.Len() != 0 {
+		t.Fatalf("quiet mode wrote output: %q", output.String())
+	}
 }
 
 func TestUseDefaultResolvesConfigConflictPerVariable(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
 	confPath := DefaultConfPath(jsonPath)
-	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":true},"release":{"action_lock":true}}}`), 0600); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=true\nPROFILE.release.ACTION_LOCK=false\n"), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":true},"release":{"action_lock":true}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=true\nPROFILE.release.ACTION_LOCK=false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := loadConfigWithIOOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
-	if err != nil { t.Fatal(err) }
-	if !cfg.Profiles["default"].ActionLock { t.Fatal("matching values should be preserved") }
-	if cfg.Profiles["release"].ActionLock { t.Fatal("conflicting value should use false default") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Profiles["default"].ActionLock {
+		t.Fatal("matching values should be preserved")
+	}
+	if cfg.Profiles["release"].ActionLock {
+		t.Fatal("conflicting value should use false default")
+	}
 }
-
 
 func TestLoadConfigAddsDefaultsWhenProfilesObjectIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(jsonPath, []byte(`{}`), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(jsonPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := LoadConfig(jsonPath)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if settings, ok := cfg.Profiles["default"]; !ok || settings.ActionLock {
 		t.Fatalf("default profile = %+v, present = %v; want false default", settings, ok)
 	}
@@ -333,21 +366,32 @@ func TestLoadConfigAddsDefaultsWhenProfilesObjectIsMissing(t *testing.T) {
 
 func TestMalformedQuotedConfValueCanUseDefault(t *testing.T) {
 	cfg, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK='true\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
-	if err != nil { t.Fatal(err) }
-	if cfg.Profiles["release"].ActionLock { t.Fatal("malformed quoted value should use false default") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Profiles["release"].ActionLock {
+		t.Fatal("malformed quoted value should use false default")
+	}
 }
-
 
 func TestConfigPromptsDisabledForNonTerminalInput(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
 	confPath := DefaultConfPath(jsonPath)
-	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=true\n"), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	inputPath := filepath.Join(dir, "stdin")
-	if err := os.WriteFile(inputPath, nil, 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(inputPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	input, err := os.Open(inputPath)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer input.Close()
 	var output strings.Builder
 	_, err = loadConfigWithIOOptions(jsonPath, input, &output, ConfigLoadOptions{})
@@ -359,11 +403,16 @@ func TestConfigPromptsDisabledForNonTerminalInput(t *testing.T) {
 	}
 }
 
-
 func TestConfBooleanAcceptsOnlyTrueOrFalse(t *testing.T) {
 	_, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK=1\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true})
-	if err == nil { t.Fatal("numeric boolean shorthand must be rejected") }
+	if err == nil {
+		t.Fatal("numeric boolean shorthand must be rejected")
+	}
 	cfg, err := parseConfWithOptions("PROFILE.release.ACTION_LOCK=TRUE\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true})
-	if err != nil { t.Fatal(err) }
-	if !cfg.Profiles["release"].ActionLock { t.Fatal("case-insensitive true should be accepted") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Profiles["release"].ActionLock {
+		t.Fatal("case-insensitive true should be accepted")
+	}
 }
