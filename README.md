@@ -73,11 +73,9 @@ gh kamikaze -al
 
 This runs `gh actions-importer update` followed by `gh actions-lock`. The importer update runs once per invocation (once for `--all`); Actions Lock runs in each selected repository. The Actions Lock extension creates or updates the lockfile only when needed.
 
-Initialize both configuration layers with all current defaults (the command creates parent directories and never overwrites existing files):
+Initialize both configuration layers with all current defaults in the standard per-user configuration directory (~/.config/gh/extensions/gh-kamikaze/). The command creates parent directories and never overwrites existing files:
 
 ```sh
-gh kamikaze config init
-# Or choose another path
 gh kamikaze config init
 ```
 
@@ -138,14 +136,12 @@ Use `--all` to process local repositories sequentially beneath `~/github`. The d
 |---|---|---|
 | `config init` | — | Create both `gh-kamikaze.conf` and `config.json` in the standard per-user configuration directory; refuses to overwrite. |
 | `--profile` | `default` | Select the built-in default or a user-defined profile. |
-
 | `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
 | `--no-action-lock` | `false` | Disable Actions Lock, overriding the selected profile. |
 | `--no-interactive` | `false` | Disable prompts; fail if a decision is required. |
 | `--quiet`, `--silent` | `false` | Disable prompts and informational output; errors remain visible. |
 | `--use-default` | `false` | Use defaults for missing, invalid, or conflicting configuration values. |
 | `--all` | `false` | Process local repositories sequentially beneath `~/github`. |
-
 | `--auto` | `false` | Alias for `--yes`; skip confirmation prompts. |
 | `--dry-run` | `false` | Show the planned operation without changing the repository. |
 | `--yes` | `false` | Skip the interactive confirmation. Useful for deliberate automation. |

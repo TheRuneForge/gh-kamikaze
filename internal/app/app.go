@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -204,9 +205,9 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if err != nil {
 		return fmt.Errorf("read changes: %w", err)
 	}
-	reviewedNonLockDiff, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3", "--", ".", ":(exclude).github/workflows/actions.lock")
+	reviewedTree, err := gitOutput(ctx, root, indexEnv, "write-tree")
 	if err != nil {
-		return fmt.Errorf("read reviewed changes excluding Actions Lock output: %w", err)
+		return fmt.Errorf("record reviewed snapshot: %w", err)
 	}
 	changedPathRecords, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--name-only", "-z")
 	if err != nil {
@@ -328,12 +329,15 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		if _, err := gitOutput(ctx, root, indexEnv, "add", "-A"); err != nil {
 			return fmt.Errorf("stage maintenance snapshot: %w", err)
 		}
-		maintenanceNonLockDiff, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3", "--", ".", ":(exclude).github/workflows/actions.lock")
-		if err != nil {
-			return fmt.Errorf("verify reviewed files after Actions Lock: %w", err)
+		if _, err := ghOutput(ctx, root, "actions-lock", "--verify"); err != nil {
+			return fmt.Errorf("verify Actions Lock maintenance output: %w", err)
 		}
-		if maintenanceNonLockDiff != reviewedNonLockDiff {
-			return fmt.Errorf("working tree changed outside .github/workflows/actions.lock while Actions Lock ran; no commit was made. Review the current changes and rerun")
+		maintenanceTree, err := gitOutput(ctx, root, indexEnv, "write-tree")
+		if err != nil {
+			return fmt.Errorf("record Actions Lock snapshot: %w", err)
+		}
+		if err := verifyMaintenanceSnapshot(ctx, root, reviewedTree, maintenanceTree); err != nil {
+			return fmt.Errorf("verify reviewed files after Actions Lock: %w; no commit was made. Review the current changes and rerun", err)
 		}
 		diff, err = gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3")
 		if err != nil {
@@ -417,6 +421,54 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	}
 	fmt.Fprintf(a.Out, "✓ Squash auto-merge enabled. GitHub will merge when required checks and reviews pass.\n%s\n", prURL)
 	return nil
+}
+
+var workflowUsesPattern = regexp.MustCompile("(?m)^([ \\t]*-?[ \\t]*uses:[ \\t]*)([^@ \\t#]+@)([^ \\t#]+)(.*)$")
+
+// verifyMaintenanceSnapshot permits Actions Lock to update its lockfile and
+// workflow dependency references, but rejects unrelated concurrent edits.
+func verifyMaintenanceSnapshot(ctx context.Context, root, reviewedTree, maintenanceTree string) error {
+	reviewedTree = strings.TrimSpace(reviewedTree)
+	maintenanceTree = strings.TrimSpace(maintenanceTree)
+	changed, err := gitOutput(ctx, root, nil, "diff", "--name-only", "-z", reviewedTree, maintenanceTree)
+	if err != nil {
+		return fmt.Errorf("compare reviewed and maintenance trees: %w", err)
+	}
+	for _, path := range strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00") {
+		if path == "" {
+			continue
+		}
+		if path == ".github/workflows/actions.lock" {
+			continue
+		}
+		if strings.HasPrefix(path, ".github/workflows/") &&
+			(strings.HasSuffix(path, ".yml") || strings.HasSuffix(path, ".yaml")) {
+			reviewed, err := gitOutput(ctx, root, nil, "show", reviewedTree+":"+path)
+			if err != nil {
+				return fmt.Errorf("read reviewed workflow %s: %w", path, err)
+			}
+			maintenance, err := gitOutput(ctx, root, nil, "show", maintenanceTree+":"+path)
+			if err != nil {
+				return fmt.Errorf("read maintained workflow %s: %w", path, err)
+			}
+			if normalizeWorkflowUses(reviewed) != normalizeWorkflowUses(maintenance) {
+				return fmt.Errorf("workflow %s changed outside dependency references", path)
+			}
+			continue
+		}
+		return fmt.Errorf("file %s changed outside Actions Lock outputs", path)
+	}
+	return nil
+}
+
+func normalizeWorkflowUses(contents string) string {
+	return workflowUsesPattern.ReplaceAllStringFunc(contents, func(line string) string {
+		parts := workflowUsesPattern.FindStringSubmatch(line)
+		if len(parts) != 5 {
+			return line
+		}
+		return parts[1] + parts[2] + "<ACTION_VERSION>" + parts[4]
+	})
 }
 
 // RunAll processes local repositories sequentially beneath ~/github. It never

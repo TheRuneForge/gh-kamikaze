@@ -58,7 +58,7 @@ func run(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+		return fmt.Errorf("unexpected arguments: %q", strings.Join(fs.Args(), " "))
 	}
 	if opts.Version {
 		fmt.Println(version)
@@ -123,7 +123,7 @@ func runConfigInit(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+		return fmt.Errorf("unexpected arguments: %q", strings.Join(fs.Args(), " "))
 	}
 	_, err := app.InitConfig()
 	if err != nil {

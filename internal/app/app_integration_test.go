@@ -9,6 +9,97 @@ import (
 	"testing"
 )
 
+func TestVerifyMaintenanceSnapshotAllowsOnlyWorkflowDependencyUpdates(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	lockfile := filepath.Join(repo, ".github", "workflows", "actions.lock")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v1\n")
+	writeFile(t, lockfile, "version: v0.0.3\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(repo, "commit", "-m", "test: create reviewed workflow snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	reviewedTree, err := runGit(repo, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n")
+	writeFile(t, lockfile, "version: v0.0.3\ndependencies: {}\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	maintenanceTree, err := runGit(repo, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err != nil {
+		t.Fatalf("dependency-only maintenance changes should be accepted: %v", err)
+	}
+}
+
+func TestVerifyMaintenanceSnapshotRejectsUnrelatedConcurrentWorkflowEdits(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v1\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(repo, "commit", "-m", "test: create reviewed workflow snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	reviewedTree, err := runGit(repo, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, workflow, "name: Changed concurrently\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	maintenanceTree, err := runGit(repo, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {
+		t.Fatal("unrelated workflow edits should be rejected")
+	}
+}
+
+func TestVerifyMaintenanceSnapshotRejectsUnrelatedFiles(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	writeFile(t, filepath.Join(repo, "README.md"), "reviewed\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(repo, "commit", "-m", "test: create reviewed snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	reviewedTree, err := runGit(repo, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "README.md"), "changed concurrently\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	maintenanceTree, err := runGit(repo, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {
+		t.Fatal("unrelated file changes should be rejected")
+	}
+}
+
 func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	repo, remote, bin := setupFixture(t)
 	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
