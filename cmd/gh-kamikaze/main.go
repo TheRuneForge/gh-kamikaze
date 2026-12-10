@@ -106,8 +106,8 @@ func applyProfileFlags(opts *app.Options, profile app.ProfileSettings, actionLoc
 	if actionLockSet {
 		opts.ActionLock = actionLockValue
 	}
-	if noActionLockSet {
-		opts.ActionLock = !noActionLockValue
+	if noActionLockSet && noActionLockValue {
+		opts.ActionLock = false
 	}
 }
 
