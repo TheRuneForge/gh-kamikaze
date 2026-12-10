@@ -27,8 +27,9 @@ type Config struct {
 
 type ConfigLoadOptions struct {
 	NoInteractive bool
-	Quiet bool
-	UseDefault bool
+	Quiet         bool
+	UseDefault    bool
+	DryRun        bool
 }
 
 const defaultProfile = "default"
@@ -152,6 +153,12 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	}
 	path = filepath.Clean(path)
 	confPath := DefaultConfPath(path)
+	writeConfig := func(target string, data []byte) error {
+		if options.DryRun {
+			return nil
+		}
+		return writeAtomic(target, data)
+	}
 	jsonData, jsonErr := os.ReadFile(path)
 	confData, confErr := os.ReadFile(confPath)
 	if jsonErr != nil && !errors.Is(jsonErr, os.ErrNotExist) {
@@ -184,19 +191,19 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	switch {
 	case jsonExists && !confExists:
 		addMissingJSONDefaults(jsonData, &jsonCfg, out)
-		if err := writeAtomic(confPath, []byte(renderConf(jsonCfg, ""))); err != nil {
+		if err := writeConfig(confPath, []byte(renderConf(jsonCfg, ""))); err != nil {
 			return Config{}, err
 		}
-		if err := writeAtomic(path, mustEncodeConfig(jsonCfg)); err != nil {
+		if err := writeConfig(path, mustEncodeConfig(jsonCfg)); err != nil {
 			return Config{}, err
 		}
 		return jsonCfg, nil
 	case confExists && !jsonExists:
 		addMissingDefaults(&confCfg, out)
-		if err := writeAtomic(path, mustEncodeConfig(confCfg)); err != nil {
+		if err := writeConfig(path, mustEncodeConfig(confCfg)); err != nil {
 			return Config{}, err
 		}
-		if err := writeAtomic(confPath, []byte(renderConf(confCfg, string(confData)))); err != nil {
+		if err := writeConfig(confPath, []byte(renderConf(confCfg, string(confData)))); err != nil {
 			return Config{}, err
 		}
 		return confCfg, nil
@@ -216,8 +223,8 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 			}
 			for name := range confCfg.Profiles { if _, ok := resolved.Profiles[name]; !ok { resolved.Profiles[name] = ProfileSettings{} } }
 			addMissingDefaults(&resolved, io.Discard)
-			if err := writeAtomic(path, mustEncodeConfig(resolved)); err != nil { return Config{}, err }
-			if err := writeAtomic(confPath, []byte(renderConf(resolved, string(confData)))); err != nil { return Config{}, err }
+			if err := writeConfig(path, mustEncodeConfig(resolved)); err != nil { return Config{}, err }
+			if err := writeConfig(confPath, []byte(renderConf(resolved, string(confData)))); err != nil { return Config{}, err }
 			return resolved, nil
 		}
 		if options.NoInteractive { return Config{}, errors.New("configuration files differ; use --use-default to resolve without a prompt") }
@@ -232,18 +239,18 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 		}
 		switch strings.TrimSpace(choice) {
 		case "1":
-			if err := writeAtomic(path, mustEncodeConfig(confCfg)); err != nil {
+			if err := writeConfig(path, mustEncodeConfig(confCfg)); err != nil {
 				return Config{}, err
 			}
-			if err := writeAtomic(confPath, []byte(renderConf(confCfg, string(confData)))); err != nil {
+			if err := writeConfig(confPath, []byte(renderConf(confCfg, string(confData)))); err != nil {
 				return Config{}, err
 			}
 			return confCfg, nil
 		case "2":
-			if err := writeAtomic(confPath, []byte(renderConf(jsonCfg, string(confData)))); err != nil {
+			if err := writeConfig(confPath, []byte(renderConf(jsonCfg, string(confData)))); err != nil {
 				return Config{}, err
 			}
-			if err := writeAtomic(path, mustEncodeConfig(jsonCfg)); err != nil {
+			if err := writeConfig(path, mustEncodeConfig(jsonCfg)); err != nil {
 				return Config{}, err
 			}
 			return jsonCfg, nil
@@ -252,10 +259,10 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 		}
 	}
 	if jsonMissing || confMissing {
-		if err := writeAtomic(path, mustEncodeConfig(jsonCfg)); err != nil {
+		if err := writeConfig(path, mustEncodeConfig(jsonCfg)); err != nil {
 			return Config{}, err
 		}
-		if err := writeAtomic(confPath, []byte(renderConf(jsonCfg, string(confData)))); err != nil {
+		if err := writeConfig(confPath, []byte(renderConf(jsonCfg, string(confData)))); err != nil {
 			return Config{}, err
 		}
 	}
@@ -269,7 +276,7 @@ func mustEncodeConfig(cfg Config) []byte {
 
 func validateConfig(cfg Config, path string) error {
 	for name := range cfg.Profiles {
-		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\r\n") {
+		if name == "" || name != strings.TrimSpace(name) || strings.ContainsAny(name, "=\r\n") {
 			return fmt.Errorf("invalid profile name %q in %s", name, path)
 		}
 	}
