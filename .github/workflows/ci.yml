@@ -24,6 +24,15 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Check Go formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Go files need formatting:"
+            echo "$unformatted"
+            exit 1
+          fi
+
       - name: Verify workflow dependency lockfile
         if: hashFiles('.github/workflows/actions.lock') != ''
         env:

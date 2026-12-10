@@ -8,24 +8,35 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
 // Options controls one complete working-tree-to-pull-request run.
 type Options struct {
-	Message     string
-	AI          bool
-	Branch      string
-	Base        string
-	Remote      string
-	DryRun      bool
-	Yes         bool
-	NoAutoMerge bool
-	Draft       bool
-	KeepBranch  bool
-	Version     bool
+	Profile            string
+	All                bool
+	ActionLock         bool
+	NoActionLock       bool
+	NoInteractive      bool
+	Quiet              bool
+	UseDefault         bool
+	skipImporterUpdate bool
+	Message            string
+	AI                 bool
+	Branch             string
+	Base               string
+	Remote             string
+	DryRun             bool
+	Yes                bool
+	NoAutoMerge        bool
+	Draft              bool
+	KeepBranch         bool
+	Version            bool
 }
 
 // App executes the workflow using the current working directory and local CLIs.
@@ -39,10 +50,23 @@ func New() *App { return &App{In: os.Stdin, Out: os.Stdout} }
 
 // Run plans, confirms, and executes a single working-tree-to-PR transaction.
 func (a *App) Run(ctx context.Context, opts Options) error {
+	if opts.Quiet {
+		a.Out = io.Discard
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
 	}
+	if opts.Profile == "" {
+		opts.Profile = "default"
+	}
+	if opts.All {
+		return a.RunAll(ctx, opts)
+	}
+	return a.runAt(ctx, opts, cwd)
+}
+
+func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	root, err := gitOutput(ctx, cwd, nil, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return errors.New("not inside a Git repository")
@@ -78,6 +102,9 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	branchNow = strings.TrimSpace(branchNow)
 	if opts.Remote == "" {
 		opts.Remote = "origin"
+	}
+	if opts.Profile == "" {
+		opts.Profile = "default"
 	}
 	remoteNames, err := gitOutput(ctx, root, nil, "remote")
 	if err != nil {
@@ -150,6 +177,13 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 		}
 	}
 
+	if opts.ActionLock && !opts.skipImporterUpdate && !opts.DryRun {
+		if _, err := ghOutput(ctx, root, "actions-importer", "update"); err != nil {
+			return fmt.Errorf("update Actions Importer extension: %w", err)
+		}
+		fmt.Fprintln(a.Out, "✓ Actions Importer extension updated")
+	}
+
 	// Build a temporary index from HEAD so --dry-run and commit-message generation
 	// include staged, unstaged, and untracked files without touching the user's index.
 	tmpIndex, err := os.CreateTemp("", "gh-kamikaze-index-*")
@@ -171,18 +205,34 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("read changes: %w", err)
 	}
+	reviewedTree, err := gitOutput(ctx, root, indexEnv, "write-tree")
+	if err != nil {
+		return fmt.Errorf("record reviewed snapshot: %w", err)
+	}
 	changedPathRecords, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--name-only", "-z")
 	if err != nil {
 		return fmt.Errorf("read changed file paths: %w", err)
 	}
-	if strings.TrimSpace(diff) == "" {
-		return errors.New("working tree has no changes to commit")
+	runActionsLock := opts.ActionLock
+	if strings.TrimSpace(diff) == "" && !runActionsLock {
+		if opts.DryRun && opts.ActionLock {
+			fmt.Fprintln(a.Out, "Dry run — no repository changes made")
+			fmt.Fprintf(a.Out, "Profile: %s\n", opts.Profile)
+			fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
+			fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
+			fmt.Fprintln(a.Out, "No repository changes; no branch, commit, or PR would be created.")
+			return nil
+		}
+		return ErrNoChanges
 	}
 	if len(diff) > maxPromptDiff && opts.Message == "" && opts.AI {
 		return fmt.Errorf("diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(diff))
 	}
 
 	message := strings.TrimSpace(opts.Message)
+	if message == "" && strings.TrimSpace(diff) == "" && runActionsLock {
+		message = "chore(actions): refresh workflow dependency lock"
+	}
 	if message == "" {
 		if opts.AI {
 			message, err = generateAICommitMessage(ctx, diff)
@@ -226,7 +276,12 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	}
 
 	if opts.DryRun {
-		fmt.Fprintf(a.Out, "Dry run — no repository changes made\n\nBase:   %s\nRemote: %s\nBranch: %s\n\nCommit:\n%s\n\nChanges:\n", base, opts.Remote, branch, message)
+		fmt.Fprintf(a.Out, "Dry run — no repository changes made\n\nProfile: %s\nBase:   %s\nRemote: %s\nBranch: %s\n", opts.Profile, base, opts.Remote, branch)
+		if opts.ActionLock {
+			fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
+			fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
+		}
+		fmt.Fprintf(a.Out, "\nCommit:\n%s\n\nChanges:\n", message)
 		stat, _ := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--stat")
 		fmt.Fprintln(a.Out, stat)
 		if !opts.NoAutoMerge {
@@ -237,13 +292,13 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 		return nil
 	}
 
-	fmt.Fprintf(a.Out, "Repository: %s\nBase:       %s\nBranch:     %s\nRemote:     %s\n", root, base, branch, opts.Remote)
+	fmt.Fprintf(a.Out, "Repository: %s\nProfile:    %s\nBase:       %s\nBranch:     %s\nRemote:     %s\n", root, opts.Profile, base, branch, opts.Remote)
 	if localCommitsAhead > 0 {
 		fmt.Fprintf(a.Out, "Existing commits included: %d\n", localCommitsAhead)
 	}
 	fmt.Fprintf(a.Out, "\nCommit:\n%s\n\n", message)
 	if !opts.Yes {
-		if !isTerminal(os.Stdin) {
+		if opts.NoInteractive || !isTerminal(os.Stdin) {
 			return errors.New("confirmation required in non-interactive mode; review with --dry-run, then rerun with --yes")
 		}
 		fmt.Fprint(a.Out, "Proceed with commit, push, PR creation and auto-merge setup? [y/N] ")
@@ -260,6 +315,64 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	// reset or discarded; failures leave the current state recoverable.
 	if _, err := gitOutput(ctx, root, nil, "switch", "-c", branch); err != nil {
 		return fmt.Errorf("create branch (your changes remain on %s): %w", branchNow, err)
+	}
+	if runActionsLock {
+		if _, err := ghOutput(ctx, root, "actions-lock"); err != nil {
+			return fmt.Errorf("Actions Lock failed on %s; branch and working tree are preserved: %w", branch, err)
+		}
+		fmt.Fprintln(a.Out, "✓ Actions Lock completed")
+		// Rebuild the temporary snapshot after maintenance so generated lockfile
+		// changes are included in the reviewed commit.
+		if _, err := gitOutput(ctx, root, indexEnv, "read-tree", "HEAD"); err != nil {
+			return fmt.Errorf("refresh temporary index after Actions Lock: %w", err)
+		}
+		if _, err := gitOutput(ctx, root, indexEnv, "add", "-A"); err != nil {
+			return fmt.Errorf("stage maintenance snapshot: %w", err)
+		}
+		if _, err := ghOutput(ctx, root, "actions-lock", "--verify"); err != nil {
+			return fmt.Errorf("verify Actions Lock maintenance output: %w", err)
+		}
+		maintenanceTree, err := gitOutput(ctx, root, indexEnv, "write-tree")
+		if err != nil {
+			return fmt.Errorf("record Actions Lock snapshot: %w", err)
+		}
+		if err := verifyMaintenanceSnapshot(ctx, root, reviewedTree, maintenanceTree); err != nil {
+			return fmt.Errorf("verify reviewed files after Actions Lock: %w; no commit was made. Review the current changes and rerun", err)
+		}
+		diff, err = gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3")
+		if err != nil {
+			return fmt.Errorf("read maintenance changes: %w", err)
+		}
+		changedPathRecords, err = gitOutput(ctx, root, indexEnv, "diff", "--cached", "--name-only", "-z")
+		if err != nil {
+			return fmt.Errorf("read maintenance file paths: %w", err)
+		}
+		if strings.TrimSpace(diff) == "" {
+			if _, switchErr := gitOutput(ctx, root, nil, "switch", branchNow); switchErr != nil {
+				return fmt.Errorf("maintenance produced no changes, and switching back to %s failed; temporary branch %s remains: %w", branchNow, branch, switchErr)
+			}
+			if _, deleteErr := gitOutput(ctx, root, nil, "branch", "-D", branch); deleteErr != nil {
+				return fmt.Errorf("maintenance produced no changes; switched back to %s but could not remove temporary branch %s: %w", branchNow, branch, deleteErr)
+			}
+			return ErrNoChanges
+		}
+		if strings.TrimSpace(opts.Message) == "" {
+			if opts.AI && len(diff) > maxPromptDiff {
+				return fmt.Errorf("maintenance diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(diff))
+			}
+			if opts.AI {
+				message, err = generateAICommitMessage(ctx, diff)
+			} else {
+				message, err = generateLocalCommitMessage(changedPathRecords)
+			}
+			if err != nil {
+				return err
+			}
+			message, err = validateCommitMessage(message)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if _, err := gitOutput(ctx, root, nil, "add", "-A"); err != nil {
 		return fmt.Errorf("stage changes on %s: %w", branch, err)
@@ -309,3 +422,141 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	fmt.Fprintf(a.Out, "✓ Squash auto-merge enabled. GitHub will merge when required checks and reviews pass.\n%s\n", prURL)
 	return nil
 }
+
+var workflowUsesPattern = regexp.MustCompile("(?m)^([ \\t]*-?[ \\t]*uses:[ \\t]*)([^@ \\t#]+@)([^ \\t#]+)(.*)$")
+
+// verifyMaintenanceSnapshot permits Actions Lock to update its lockfile and
+// workflow dependency references, but rejects unrelated concurrent edits.
+func verifyMaintenanceSnapshot(ctx context.Context, root, reviewedTree, maintenanceTree string) error {
+	reviewedTree = strings.TrimSpace(reviewedTree)
+	maintenanceTree = strings.TrimSpace(maintenanceTree)
+	changed, err := gitOutput(ctx, root, nil, "diff", "--name-only", "-z", reviewedTree, maintenanceTree)
+	if err != nil {
+		return fmt.Errorf("compare reviewed and maintenance trees: %w", err)
+	}
+	for _, path := range strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00") {
+		if path == "" {
+			continue
+		}
+		if path == ".github/workflows/actions.lock" {
+			continue
+		}
+		if strings.HasPrefix(path, ".github/workflows/") &&
+			(strings.HasSuffix(path, ".yml") || strings.HasSuffix(path, ".yaml")) {
+			reviewed, err := gitOutput(ctx, root, nil, "show", reviewedTree+":"+path)
+			if err != nil {
+				return fmt.Errorf("read reviewed workflow %s: %w", path, err)
+			}
+			maintenance, err := gitOutput(ctx, root, nil, "show", maintenanceTree+":"+path)
+			if err != nil {
+				return fmt.Errorf("read maintained workflow %s: %w", path, err)
+			}
+			if normalizeWorkflowUses(reviewed) != normalizeWorkflowUses(maintenance) {
+				return fmt.Errorf("workflow %s changed outside dependency references", path)
+			}
+			continue
+		}
+		return fmt.Errorf("file %s changed outside Actions Lock outputs", path)
+	}
+	return nil
+}
+
+func normalizeWorkflowUses(contents string) string {
+	return workflowUsesPattern.ReplaceAllStringFunc(contents, func(line string) string {
+		parts := workflowUsesPattern.FindStringSubmatch(line)
+		if len(parts) != 5 {
+			return line
+		}
+		return parts[1] + parts[2] + "<ACTION_VERSION>" + parts[4]
+	})
+}
+
+// RunAll processes local repositories sequentially beneath ~/github. It never
+// clones repositories and continues after per-repository failures so independent
+// work can complete. The discovery root is intentionally fixed.
+func (a *App) RunAll(ctx context.Context, opts Options) error {
+	home, err := currentUserHomeDir()
+	if err != nil {
+		return fmt.Errorf("resolve home directory: %w", err)
+	}
+	root, err := filepath.Abs(filepath.Join(home, "github"))
+	if err != nil {
+		return fmt.Errorf("resolve repository root: %w", err)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return fmt.Errorf("repository root %q: %w", root, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("repository root %q is not a directory", root)
+	}
+
+	var repositories []string
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		repositories = append(repositories, root)
+	} else {
+		err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if !entry.IsDir() {
+				return nil
+			}
+			if entry.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			if _, statErr := os.Stat(filepath.Join(path, ".git")); statErr == nil {
+				repositories = append(repositories, path)
+				return filepath.SkipDir
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("discover local repositories beneath %s: %w", root, err)
+		}
+	}
+	if len(repositories) == 0 {
+		return fmt.Errorf("no local Git repositories found beneath %s", root)
+	}
+
+	if opts.ActionLock && !opts.DryRun {
+		if _, err := exec.LookPath("gh"); err != nil {
+			return errors.New("GitHub CLI (gh) is required and must be on PATH")
+		}
+		if _, err := ghOutput(ctx, repositories[0], "auth", "status"); err != nil {
+			return fmt.Errorf("GitHub CLI is not authenticated; run gh auth login first: %w", err)
+		}
+		if _, err := ghOutput(ctx, repositories[0], "actions-importer", "update"); err != nil {
+			return fmt.Errorf("update Actions Importer extension: %w", err)
+		}
+		fmt.Fprintln(a.Out, "✓ Actions Importer extension updated once for the batch")
+		opts.skipImporterUpdate = true
+	}
+
+	var failed []string
+	var failureDetails []string
+	var skipped []string
+	for _, repository := range repositories {
+		fmt.Fprintf(a.Out, "\n=== %s ===\n", repository)
+		if err := a.runAt(ctx, opts, repository); err != nil {
+			if errors.Is(err, ErrNoChanges) {
+				fmt.Fprintf(a.Out, "↷ %s: skipped (no changes)\n", repository)
+				skipped = append(skipped, repository)
+				continue
+			}
+			fmt.Fprintf(a.Out, "✗ %s: %v\n", repository, err)
+			failed = append(failed, repository)
+			failureDetails = append(failureDetails, fmt.Sprintf("%s: %v", repository, err))
+		}
+	}
+	completed := len(repositories) - len(skipped) - len(failed)
+	fmt.Fprintf(a.Out, "\nCompleted: %d; skipped: %d; failed: %d.\n", completed, len(skipped), len(failed))
+	if len(failed) > 0 {
+		return fmt.Errorf("%d of %d repositories failed: %s", len(failed), len(repositories), strings.Join(failureDetails, "; "))
+	}
+	return nil
+}
+
+// ErrNoChanges marks a repository that has nothing to commit. Batch runs treat
+// this as a skip rather than a failure.
+var ErrNoChanges = errors.New("working tree has no changes to commit")
