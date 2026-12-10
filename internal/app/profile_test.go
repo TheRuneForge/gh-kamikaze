@@ -416,3 +416,30 @@ func TestConfBooleanAcceptsOnlyTrueOrFalse(t *testing.T) {
 		t.Fatal("case-insensitive true should be accepted")
 	}
 }
+
+
+func TestLoadConfigDryRunDoesNotSynchronizeFiles(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	before := []byte(`{"profiles":{}}`)
+	if err := os.WriteFile(jsonPath, before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfigWithOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Profiles["default"]; !ok {
+		t.Fatal("dry-run should still normalize configuration in memory")
+	}
+	after, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("dry-run changed JSON config: %s", after)
+	}
+	if _, err := os.Stat(DefaultConfPath(jsonPath)); !os.IsNotExist(err) {
+		t.Fatalf("dry-run created companion config; stat error = %v", err)
+	}
+}
