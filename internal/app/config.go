@@ -226,18 +226,20 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	if !reflect.DeepEqual(jsonCfg, confCfg) {
 		if options.UseDefault {
 			if !options.Quiet {
-				fmt.Fprintln(out, "[INFO] Configuration conflict
-				conflicting values use false (default)")
+				fmt.Fprintln(out, "[INFO] Configuration conflict; conflicting values use false (default)")
 			}
 			resolved := Config{Profiles: make(map[string]ProfileSettings)}
 			for name, left := range jsonCfg.Profiles {
 				if right, ok := confCfg.Profiles[name]; ok && left.ActionLock == right.ActionLock {
-					resolved.Profiles[name] = left } else { resolved.Profiles[name] = ProfileSettings{}
+					resolved.Profiles[name] = left
+				} else {
+					resolved.Profiles[name] = ProfileSettings{}
 				}
 			}
 			for name := range confCfg.Profiles {
-				if _, ok := resolved.Profiles[name]
-				!ok { resolved.Profiles[name] = ProfileSettings{} }
+				if _, ok := resolved.Profiles[name]; !ok {
+					resolved.Profiles[name] = ProfileSettings{}
+				}
 			}
 			addMissingDefaults(&resolved, io.Discard)
 			if err := writeConfig(path, mustEncodeConfig(resolved)); err != nil {
@@ -249,8 +251,7 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 			return resolved, nil
 		}
 		if options.NoInteractive {
-			return Config{}, errors.New("configuration files differ
-			use --use-default to resolve without a prompt")
+			return Config{}, errors.New("configuration files differ; use --use-default to resolve without a prompt")
 		}
 		fmt.Fprintln(out, "Configuration files differ:")
 		fmt.Fprintln(out, "1. Use gh-kamikaze.conf and overwrite config.json")
