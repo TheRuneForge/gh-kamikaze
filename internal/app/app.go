@@ -28,16 +28,16 @@ type Options struct {
 	UseDefault         bool
 	skipImporterUpdate bool
 	Message            string
-	AI          bool
-	Branch      string
-	Base        string
-	Remote      string
-	DryRun      bool
-	Yes         bool
-	NoAutoMerge bool
-	Draft       bool
-	KeepBranch  bool
-	Version     bool
+	AI                 bool
+	Branch             string
+	Base               string
+	Remote             string
+	DryRun             bool
+	Yes                bool
+	NoAutoMerge        bool
+	Draft              bool
+	KeepBranch         bool
+	Version            bool
 }
 
 // App executes the workflow using the current working directory and local CLIs.
@@ -51,7 +51,9 @@ func New() *App { return &App{In: os.Stdin, Out: os.Stdout} }
 
 // Run plans, confirms, and executes a single working-tree-to-PR transaction.
 func (a *App) Run(ctx context.Context, opts Options) error {
-	if opts.Quiet { a.Out = io.Discard }
+	if opts.Quiet {
+		a.Out = io.Discard
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
@@ -419,7 +421,6 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	return nil
 }
 
-
 // RunAll processes local repositories sequentially beneath --root (default
 // ~/github). It never clones repositories and continues after per-repository
 // failures so independent work can complete.
@@ -515,7 +516,6 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 	}
 	return nil
 }
-
 
 // ErrNoChanges marks a repository that has nothing to commit. Batch runs treat
 // this as a skip rather than a failure.
