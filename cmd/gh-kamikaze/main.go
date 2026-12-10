@@ -82,7 +82,7 @@ func run(args []string) error {
 	if opts.Quiet {
 		opts.NoInteractive = true
 	}
-	cfg, err := app.LoadConfigWithOptions("", os.Stdin, os.Stdout, app.ConfigLoadOptions{
+	cfg, err := app.LoadConfigWithOptions(os.Stdin, os.Stdout, app.ConfigLoadOptions{
 		NoInteractive: opts.NoInteractive,
 		Quiet:         opts.Quiet,
 		UseDefault:    opts.UseDefault,
@@ -125,7 +125,7 @@ func runConfigInit(args []string) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	_, err := app.InitConfig("")
+	_, err := app.InitConfig()
 	if err != nil {
 		return err
 	}

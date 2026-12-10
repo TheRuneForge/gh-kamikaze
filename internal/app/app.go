@@ -425,7 +425,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 // clones repositories and continues after per-repository failures so independent
 // work can complete. The discovery root is intentionally fixed.
 func (a *App) RunAll(ctx context.Context, opts Options) error {
-	home, err := os.UserHomeDir()
+	home, err := currentUserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
 	}

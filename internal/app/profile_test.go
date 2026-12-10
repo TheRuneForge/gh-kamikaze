@@ -42,14 +42,14 @@ func TestResolveProfile(t *testing.T) {
 
 func TestLoadConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if _, err := LoadConfig(path); err != nil {
+	if _, err := loadConfigWithIOOptions(path, os.Stdin, os.Stdout, ConfigLoadOptions{}); err != nil {
 		t.Fatalf("missing config should be optional: %v", err)
 	}
 	data := []byte(`{"profiles":{"default":{"action_lock":false},"release":{"action_lock":true}}}`)
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfig(path)
+	cfg, err := loadConfigWithIOOptions(path, os.Stdin, os.Stdout, ConfigLoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,28 +60,28 @@ func TestLoadConfig(t *testing.T) {
 
 func TestInitConfigCreatesDefaultsAndDoesNotOverwrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
-	created, err := InitConfig(path)
+	created, err := initConfigAt(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created != path {
 		t.Fatalf("created path = %q, want %q", created, path)
 	}
-	cfg, err := LoadConfig(path)
+	cfg, err := loadConfigWithIOOptions(path, os.Stdin, os.Stdout, ConfigLoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if settings, ok := cfg.Profiles["default"]; !ok || settings.ActionLock {
 		t.Fatalf("default profile = %+v, present = %v; want present with Actions Lock disabled", settings, ok)
 	}
-	if _, err := os.Stat(DefaultConfPath(path)); err != nil {
+	if _, err := os.Stat(defaultConfPath(path)); err != nil {
 		t.Fatalf("expected companion .conf file: %v", err)
 	}
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InitConfig(path); err == nil {
+	if _, err := initConfigAt(path); err == nil {
 		t.Fatal("expected existing config to be preserved")
 	}
 	after, err := os.ReadFile(path)
@@ -119,7 +119,7 @@ func TestParseConfAcceptsFormattingVariants(t *testing.T) {
 func TestLoadConfigConfWinsWhenSelected(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	confPath := DefaultConfPath(jsonPath)
+	confPath := defaultConfPath(jsonPath)
 	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestLoadConfigConfWinsWhenSelected(t *testing.T) {
 func TestLoadConfigCancelDoesNotModifyFiles(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	confPath := DefaultConfPath(jsonPath)
+	confPath := defaultConfPath(jsonPath)
 	jsonBefore := []byte(`{"profiles":{"default":{"action_lock":false}}}`)
 	confBefore := []byte("PROFILE.default.ACTION_LOCK=true\n")
 	if err := os.WriteFile(jsonPath, jsonBefore, 0600); err != nil {
@@ -190,7 +190,7 @@ func TestLoadConfigAddsMissingDefaultsAndReportsIt(t *testing.T) {
 	if !strings.Contains(output.String(), "Missing variable PROFILE.default.ACTION_LOCK; setting it to false") {
 		t.Fatalf("missing-default message not printed: %s", output.String())
 	}
-	if _, err := os.Stat(DefaultConfPath(jsonPath)); err != nil {
+	if _, err := os.Stat(defaultConfPath(jsonPath)); err != nil {
 		t.Fatalf("companion .conf file was not created: %v", err)
 	}
 }
@@ -217,7 +217,7 @@ func TestLoadConfigReportsMissingSettingInsideExistingProfile(t *testing.T) {
 func TestLoadConfigJSONWinsWhenSelected(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	confPath := DefaultConfPath(jsonPath)
+	confPath := defaultConfPath(jsonPath)
 	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":true}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestLoadConfigJSONWinsWhenSelected(t *testing.T) {
 func TestLoadConfigConfOnlyCreatesJSONAndAddsDefaults(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	confPath := DefaultConfPath(jsonPath)
+	confPath := defaultConfPath(jsonPath)
 	if err := os.WriteFile(confPath, []byte("PROFILE.release.ACTION_LOCK='true'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestMalformedJSONRemainsFatalWithUseDefault(t *testing.T) {
 func TestQuietConfigLoadSuppressesOutputAndPrompts(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	confPath := DefaultConfPath(jsonPath)
+	confPath := defaultConfPath(jsonPath)
 	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestQuietConfigLoadSuppressesOutputAndPrompts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output strings.Builder
-	_, err := LoadConfigWithOptions(jsonPath, strings.NewReader(""), &output, ConfigLoadOptions{Quiet: true})
+	_, err := loadConfigWithIOOptions(jsonPath, strings.NewReader(""), &output, ConfigLoadOptions{Quiet: true})
 	if err == nil {
 		t.Fatal("quiet mode must fail rather than prompt on conflict")
 	}
@@ -330,7 +330,7 @@ func TestQuietConfigLoadSuppressesOutputAndPrompts(t *testing.T) {
 func TestUseDefaultResolvesConfigConflictPerVariable(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	confPath := DefaultConfPath(jsonPath)
+	confPath := defaultConfPath(jsonPath)
 	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":true},"release":{"action_lock":true}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestLoadConfigAddsDefaultsWhenProfilesObjectIsMissing(t *testing.T) {
 	if err := os.WriteFile(jsonPath, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfig(jsonPath)
+	cfg, err := loadConfigWithIOOptions(jsonPath, os.Stdin, os.Stdout, ConfigLoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestMalformedQuotedConfValueCanUseDefault(t *testing.T) {
 func TestConfigPromptsDisabledForNonTerminalInput(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	confPath := DefaultConfPath(jsonPath)
+	confPath := defaultConfPath(jsonPath)
 	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +424,7 @@ func TestLoadConfigDryRunDoesNotSynchronizeFiles(t *testing.T) {
 	if err := os.WriteFile(jsonPath, before, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfigWithOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{DryRun: true})
+	cfg, err := loadConfigWithIOOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{DryRun: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func TestLoadConfigDryRunDoesNotSynchronizeFiles(t *testing.T) {
 	if string(after) != string(before) {
 		t.Fatalf("dry-run changed JSON config: %s", after)
 	}
-	if _, err := os.Stat(DefaultConfPath(jsonPath)); !os.IsNotExist(err) {
+	if _, err := os.Stat(defaultConfPath(jsonPath)); !os.IsNotExist(err) {
 		t.Fatalf("dry-run created companion config; stat error = %v", err)
 	}
 }
@@ -446,14 +446,14 @@ func TestLoadConfigDryRunDoesNotSynchronizeFiles(t *testing.T) {
 func TestLoadConfigPersistsResolvedInvalidValues(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
-	confPath := DefaultConfPath(jsonPath)
+	confPath := defaultConfPath(jsonPath)
 	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"default":{"action_lock":false}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=enabled\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfigWithOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
+	cfg, err := loadConfigWithIOOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
 	if err != nil {
 		t.Fatal(err)
 	}

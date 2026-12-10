@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"os/user"
 )
 
 // ProfileSettings contains opt-in behavior bundled under a user-chosen name.
@@ -36,16 +37,30 @@ const defaultProfile = "default"
 
 // DefaultConfigPath returns the standard per-user JSON configuration path.
 func DefaultConfigPath() (string, error) {
-	home, err := os.UserHomeDir()
+	home, err := currentUserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve config directory: %w", err)
 	}
 	return filepath.Join(home, ".config", "gh", "extensions", "gh-kamikaze", "config.json"), nil
 }
 
-// DefaultConfPath returns the human-editable configuration path beside JSON.
-func DefaultConfPath(jsonPath string) string {
+// defaultConfPath returns the human-editable configuration path beside JSON.
+func defaultConfPath(jsonPath string) string {
 	return filepath.Join(filepath.Dir(jsonPath), "gh-kamikaze.conf")
+}
+
+// currentUserHomeDir reads the home directory from the operating-system account
+// database rather than environment variables that can redirect filesystem access.
+func currentUserHomeDir() (string, error) {
+	current, err := user.Current()
+	if err != nil {
+		return "", fmt.Errorf("resolve current user: %w", err)
+	}
+	home := filepath.Clean(current.HomeDir)
+	if !filepath.IsAbs(home) {
+		return "", errors.New("current user's home directory is not absolute")
+	}
+	return home, nil
 }
 
 func defaultConfig() Config {
@@ -64,14 +79,15 @@ func encodeConfig(cfg Config) ([]byte, error) {
 
 // InitConfig creates both configuration layers with all current defaults.
 // Neither existing file is overwritten.
-func InitConfig(path string) (string, error) {
-	if strings.TrimSpace(path) == "" {
-		var err error
-		path, err = DefaultConfigPath()
-		if err != nil {
-			return "", err
-		}
+func InitConfig() (string, error) {
+	path, err := DefaultConfigPath()
+	if err != nil {
+		return "", err
 	}
+	return initConfigAt(path)
+}
+
+func initConfigAt(path string) (string, error) {
 	path = filepath.Clean(path)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -83,7 +99,7 @@ func InitConfig(path string) (string, error) {
 		return "", err
 	}
 	confData := []byte(renderConf(cfg, ""))
-	confPath := DefaultConfPath(path)
+	confPath := defaultConfPath(path)
 	if _, err := os.Stat(path); err == nil {
 		return "", fmt.Errorf("configuration already exists at %s; it was not changed", path)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -123,16 +139,16 @@ func writeExclusive(path string, data []byte) error {
 
 // LoadConfig reconciles the human-editable .conf file and the normalized JSON
 // file. If both exist and differ, the user explicitly chooses which is source.
-func LoadConfig(path string) (Config, error) {
-	return LoadConfigWithOptions(path, os.Stdin, os.Stdout, ConfigLoadOptions{})
+func LoadConfig() (Config, error) {
+	return LoadConfigWithOptions(os.Stdin, os.Stdout, ConfigLoadOptions{})
 }
 
-func LoadConfigWithOptions(path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
+func LoadConfigWithOptions(in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	if options.Quiet {
 		options.NoInteractive = true
 		out = io.Discard
 	}
-	return loadConfigWithIOOptions(path, in, out, options)
+	return loadConfigWithIOOptions("", in, out, options)
 }
 
 func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) {
