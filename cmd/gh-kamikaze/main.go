@@ -76,11 +76,20 @@ func run(args []string) error {
 			noActionLockSet = true
 		}
 	})
+	actionLockValue := opts.ActionLock
+	noActionLockValue := opts.NoActionLock
 	if actionLockSet && noActionLockSet {
 		return fmt.Errorf("--action-lock and --no-action-lock cannot be used together")
 	}
-	if opts.Quiet { opts.NoInteractive = true }
-	cfg, err := app.LoadConfigWithOptions(opts.Config, os.Stdin, os.Stdout, app.ConfigLoadOptions{NoInteractive: opts.NoInteractive, Quiet: opts.Quiet, UseDefault: opts.UseDefault})
+	if opts.Quiet {
+		opts.NoInteractive = true
+	}
+	cfg, err := app.LoadConfigWithOptions(opts.Config, os.Stdin, os.Stdout, app.ConfigLoadOptions{
+		NoInteractive: opts.NoInteractive,
+		Quiet:         opts.Quiet,
+		UseDefault:    opts.UseDefault,
+		DryRun:        opts.DryRun,
+	})
 	if err != nil {
 		return err
 	}
@@ -120,6 +129,6 @@ func runConfigInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created configuration files:\n  %s\n  %s\n", created, app.DefaultConfPath(created))
+	fmt.Printf("Created configuration files:\n  %q\n  %q\n", created, app.DefaultConfPath(created))
 	return nil
 }
