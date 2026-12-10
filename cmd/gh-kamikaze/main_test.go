@@ -12,16 +12,15 @@ func TestHelpReturnsSuccess(t *testing.T) {
 	}
 }
 
-
 func TestApplyProfileFlagsPreservesExplicitBooleans(t *testing.T) {
 	profile := app.ProfileSettings{ActionLock: true}
 	tests := []struct {
-		name string
-		actionLockSet bool
-		actionLockValue bool
-		noActionLockSet bool
+		name              string
+		actionLockSet     bool
+		actionLockValue   bool
+		noActionLockSet   bool
 		noActionLockValue bool
-		want bool
+		want              bool
 	}{
 		{name: "profile default", want: true},
 		{name: "explicit action lock false", actionLockSet: true, actionLockValue: false, want: false},
