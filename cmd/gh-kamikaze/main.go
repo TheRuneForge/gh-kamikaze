@@ -97,14 +97,18 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	applyProfileFlags(&opts, profile, actionLockSet, actionLockValue, noActionLockSet, noActionLockValue)
+	return app.New().Run(context.Background(), opts)
+}
+
+func applyProfileFlags(opts *app.Options, profile app.ProfileSettings, actionLockSet, actionLockValue, noActionLockSet, noActionLockValue bool) {
 	opts.ActionLock = profile.ActionLock
 	if actionLockSet {
-		opts.ActionLock = true
+		opts.ActionLock = actionLockValue
 	}
 	if noActionLockSet {
-		opts.ActionLock = false
+		opts.ActionLock = !noActionLockValue
 	}
-	return app.New().Run(context.Background(), opts)
 }
 
 func runConfigInit(args []string) error {
