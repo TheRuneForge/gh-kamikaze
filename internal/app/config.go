@@ -296,7 +296,6 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	return jsonCfg, nil
 }
 
-
 func hasInvalidJSONBool(data []byte) bool {
 	var raw struct {
 		Profiles map[string]map[string]json.RawMessage `json:"profiles"`
