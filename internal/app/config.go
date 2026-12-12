@@ -33,6 +33,19 @@ type ConfigLoadOptions struct {
 	DryRun        bool
 }
 
+type configLoadContext struct {
+	path, confPath string
+	reader         *bufio.Reader
+	out            io.Writer
+	options        ConfigLoadOptions
+}
+
+type configFileData struct {
+	jsonData, confData         []byte
+	jsonExists, confExists     bool
+	jsonRepaired, confRepaired bool
+}
+
 const (
 	defaultProfile      = "default"
 	profileConfigPrefix = "PROFILE."
@@ -183,20 +196,24 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	if !jsonExists && !confExists {
 		return defaultConfig(), nil
 	}
-	reader := bufio.NewReader(in)
-	jsonCfg, confCfg, err := parseConfigFiles(jsonData, confData, path, confPath, jsonExists, confExists, reader, out, options)
+	files := configFileData{
+		jsonData: jsonData, confData: confData,
+		jsonExists: jsonExists, confExists: confExists,
+		jsonRepaired: jsonExists && hasInvalidJSONBool(jsonData),
+		confRepaired: confExists && hasInvalidConfBool(string(confData)),
+	}
+	loadContext := configLoadContext{path: path, confPath: confPath, reader: bufio.NewReader(in), out: out, options: options}
+	jsonCfg, confCfg, err := parseConfigFiles(files, loadContext)
 	if err != nil {
 		return Config{}, err
 	}
-	jsonRepaired := jsonExists && hasInvalidJSONBool(jsonData)
-	confRepaired := confExists && hasInvalidConfBool(string(confData))
 	if jsonExists && !confExists {
 		return loadJSONOnly(path, confPath, jsonData, &jsonCfg, out, options)
 	}
 	if confExists && !jsonExists {
 		return loadConfOnly(path, confPath, confData, &confCfg, out, options)
 	}
-	return reconcileConfigFiles(path, confPath, jsonData, confData, jsonCfg, confCfg, jsonRepaired, confRepaired, reader, out, options)
+	return reconcileConfigFiles(files, jsonCfg, confCfg, loadContext)
 }
 
 func readConfigFiles(path, confPath string) ([]byte, []byte, bool, bool, error) {
@@ -211,21 +228,21 @@ func readConfigFiles(path, confPath string) ([]byte, []byte, bool, bool, error) 
 	return jsonData, confData, jsonErr == nil, confErr == nil, nil
 }
 
-func parseConfigFiles(jsonData, confData []byte, path, confPath string, jsonExists, confExists bool, reader *bufio.Reader, out io.Writer, options ConfigLoadOptions) (Config, Config, error) {
+func parseConfigFiles(files configFileData, load configLoadContext) (Config, Config, error) {
 	var jsonCfg, confCfg Config
-	if jsonExists {
+	if files.jsonExists {
 		var err error
-		jsonCfg, err = parseJSONConfig(jsonData, path, reader, out, options)
+		jsonCfg, err = parseJSONConfig(files.jsonData, load.path, load.reader, load.out, load.options)
 		if err != nil {
 			return Config{}, Config{}, err
 		}
-		if err := validateConfig(jsonCfg, path); err != nil {
+		if err := validateConfig(jsonCfg, load.path); err != nil {
 			return Config{}, Config{}, err
 		}
 	}
-	if confExists {
+	if files.confExists {
 		var err error
-		confCfg, err = parseConfWithOptions(string(confData), confPath, reader, out, options)
+		confCfg, err = parseConfWithOptions(string(files.confData), load.confPath, load.reader, load.out, load.options)
 		if err != nil {
 			return Config{}, Config{}, err
 		}
@@ -262,66 +279,66 @@ func loadConfOnly(path, confPath string, confData []byte, cfg *Config, out io.Wr
 	return *cfg, nil
 }
 
-func reconcileConfigFiles(path, confPath string, jsonData, confData []byte, jsonCfg, confCfg Config, jsonRepaired, confRepaired bool, reader *bufio.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
-	jsonMissing := addMissingJSONDefaults(jsonData, &jsonCfg, out)
+func reconcileConfigFiles(files configFileData, jsonCfg, confCfg Config, load configLoadContext) (Config, error) {
+	jsonMissing := addMissingJSONDefaults(files.jsonData, &jsonCfg, load.out)
 	confMissing := addMissingDefaults(&confCfg, io.Discard)
 	if confMissing && !jsonMissing {
-		fmt.Fprintf(out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(defaultProfile))
+		fmt.Fprintf(load.out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(defaultProfile))
 	}
 	if !reflect.DeepEqual(jsonCfg, confCfg) {
-		return resolveConfigConflict(path, confPath, confData, jsonCfg, confCfg, reader, out, options)
+		return resolveConfigConflict(files, jsonCfg, confCfg, load)
 	}
-	if jsonMissing || confMissing || jsonRepaired || confRepaired {
-		if err := writeConfigIfAllowed(path, mustEncodeConfig(jsonCfg), options); err != nil {
+	if files.jsonRepaired || files.confRepaired || jsonMissing || confMissing {
+		if err := writeConfigIfAllowed(load.path, mustEncodeConfig(jsonCfg), load.options); err != nil {
 			return Config{}, err
 		}
-		if err := writeConfigIfAllowed(confPath, []byte(renderConf(jsonCfg, string(confData))), options); err != nil {
+		if err := writeConfigIfAllowed(load.confPath, []byte(renderConf(jsonCfg, string(files.confData))), load.options); err != nil {
 			return Config{}, err
 		}
 	}
 	return jsonCfg, nil
 }
 
-func resolveConfigConflict(path, confPath string, confData []byte, jsonCfg, confCfg Config, reader *bufio.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
-	if options.UseDefault {
-		if !options.Quiet {
-			fmt.Fprintln(out, "[INFO] Configuration conflict; conflicting values use false (default)")
+func resolveConfigConflict(files configFileData, jsonCfg, confCfg Config, load configLoadContext) (Config, error) {
+	if load.options.UseDefault {
+		if !load.options.Quiet {
+			fmt.Fprintln(load.out, "[INFO] Configuration conflict; conflicting values use false (default)")
 		}
 		resolved := resolveDefaultConfigConflict(jsonCfg, confCfg)
-		if err := writeConfigIfAllowed(path, mustEncodeConfig(resolved), options); err != nil {
+		if err := writeConfigIfAllowed(load.path, mustEncodeConfig(resolved), load.options); err != nil {
 			return Config{}, err
 		}
-		if err := writeConfigIfAllowed(confPath, []byte(renderConf(resolved, string(confData))), options); err != nil {
+		if err := writeConfigIfAllowed(load.confPath, []byte(renderConf(resolved, string(files.confData))), load.options); err != nil {
 			return Config{}, err
 		}
 		return resolved, nil
 	}
-	if options.NoInteractive {
+	if load.options.NoInteractive {
 		return Config{}, errors.New("configuration files differ; use --use-default to resolve without a prompt")
 	}
-	fmt.Fprintln(out, "Configuration files differ:")
-	fmt.Fprintln(out, "1. Use gh-kamikaze.conf and overwrite config.json")
-	fmt.Fprintln(out, "2. Use config.json and update gh-kamikaze.conf")
-	fmt.Fprintln(out, "3. Cancel")
-	fmt.Fprint(out, "Select an option [1/2/3]: ")
-	choice, err := reader.ReadString('\n')
+	fmt.Fprintln(load.out, "Configuration files differ:")
+	fmt.Fprintln(load.out, "1. Use gh-kamikaze.conf and overwrite config.json")
+	fmt.Fprintln(load.out, "2. Use config.json and update gh-kamikaze.conf")
+	fmt.Fprintln(load.out, "3. Cancel")
+	fmt.Fprint(load.out, "Select an option [1/2/3]: ")
+	choice, err := load.reader.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("read configuration choice: %w", err)
 	}
 	switch strings.TrimSpace(choice) {
 	case "1":
-		if err := writeConfigIfAllowed(path, mustEncodeConfig(confCfg), options); err != nil {
+		if err := writeConfigIfAllowed(load.path, mustEncodeConfig(confCfg), load.options); err != nil {
 			return Config{}, err
 		}
-		if err := writeConfigIfAllowed(confPath, []byte(renderConf(confCfg, string(confData))), options); err != nil {
+		if err := writeConfigIfAllowed(load.confPath, []byte(renderConf(confCfg, string(files.confData))), load.options); err != nil {
 			return Config{}, err
 		}
 		return confCfg, nil
 	case "2":
-		if err := writeConfigIfAllowed(confPath, []byte(renderConf(jsonCfg, string(confData))), options); err != nil {
+		if err := writeConfigIfAllowed(load.confPath, []byte(renderConf(jsonCfg, string(files.confData))), load.options); err != nil {
 			return Config{}, err
 		}
-		if err := writeConfigIfAllowed(path, mustEncodeConfig(jsonCfg), options); err != nil {
+		if err := writeConfigIfAllowed(load.path, mustEncodeConfig(jsonCfg), load.options); err != nil {
 			return Config{}, err
 		}
 		return jsonCfg, nil
@@ -452,13 +469,14 @@ func parseConf(contents, path string) (Config, error) {
 func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	cfg := Config{Profiles: make(map[string]ProfileSettings)}
 	seen := make(map[string]bool)
+	load := configLoadContext{path: path, reader: bufio.NewReader(in), out: out, options: options}
 	scanner := bufio.NewScanner(strings.NewReader(contents))
 	for lineNo := 1; scanner.Scan(); lineNo++ {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if err := parseConfEntry(line, path, lineNo, in, out, options, &cfg, seen); err != nil {
+		if err := parseConfEntry(line, path, lineNo, load, &cfg, seen); err != nil {
 			return Config{}, err
 		}
 	}
@@ -468,7 +486,7 @@ func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, op
 	return cfg, nil
 }
 
-func parseConfEntry(line, path string, lineNo int, in io.Reader, out io.Writer, options ConfigLoadOptions, cfg *Config, seen map[string]bool) error {
+func parseConfEntry(line, path string, lineNo int, load configLoadContext, cfg *Config, seen map[string]bool) error {
 	key, rawValue, ok := splitAssignment(line)
 	if !ok {
 		return fmt.Errorf("parse %s:%d: expected VARIABLE=value", path, lineNo)
@@ -489,7 +507,7 @@ func parseConfEntry(line, path string, lineNo int, in io.Reader, out io.Writer, 
 	value, err := unquoteValue(rawValue)
 	if err != nil {
 		value = rawValue
-		enabled, resolveErr := resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
+		enabled, resolveErr := resolveInvalidBool(canonical, value, path, lineNo, load.reader, load.out, load.options)
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -498,7 +516,7 @@ func parseConfEntry(line, path string, lineNo int, in io.Reader, out io.Writer, 
 	}
 	enabled, err := parseBooleanValue(value)
 	if err != nil {
-		enabled, err = resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
+		enabled, err = resolveInvalidBool(canonical, value, path, lineNo, load.reader, load.out, load.options)
 		if err != nil {
 			return err
 		}
@@ -644,32 +662,39 @@ func renderConf(cfg Config, existing string) string {
 	seen := make(map[string]bool)
 	scanner := bufio.NewScanner(strings.NewReader(existing))
 	for scanner.Scan() {
-		line := scanner.Text()
-		key, _, ok := splitAssignment(line)
-		if !ok {
-			output.WriteString(line + "\n")
-			continue
-		}
-		canonical := canonicalConfKey(key)
-		value, known := values[canonical]
-		if !known {
-			if isProfileActionLockKey(key) {
-				continue
-			}
-			output.WriteString(line + "\n")
-			continue
-		}
-		eq := strings.IndexByte(line, '=')
-		right := line[eq+1:]
-		leading := right[:len(right)-len(strings.TrimLeft(right, " \t"))]
-		_, comment := splitValueComment(strings.TrimSpace(right))
-		output.WriteString(line[:eq+1] + leading + value)
-		if comment != "" {
-			output.WriteString(" " + comment)
-		}
-		output.WriteByte('\n')
-		seen[canonical] = true
+		renderConfLine(scanner.Text(), values, seen, &output)
 	}
+	appendMissingConfKeys(cfg, values, seen, &output)
+	return output.String()
+}
+
+func renderConfLine(line string, values map[string]string, seen map[string]bool, output *strings.Builder) {
+	key, _, ok := splitAssignment(line)
+	if !ok {
+		output.WriteString(line + "\n")
+		return
+	}
+	canonical := canonicalConfKey(key)
+	value, known := values[canonical]
+	if !known {
+		if !isProfileActionLockKey(key) {
+			output.WriteString(line + "\n")
+		}
+		return
+	}
+	eq := strings.IndexByte(line, '=')
+	right := line[eq+1:]
+	leading := right[:len(right)-len(strings.TrimLeft(right, " \t"))]
+	_, comment := splitValueComment(strings.TrimSpace(right))
+	output.WriteString(line[:eq+1] + leading + value)
+	if comment != "" {
+		output.WriteString(" " + comment)
+	}
+	output.WriteByte('\n')
+	seen[canonical] = true
+}
+
+func appendMissingConfKeys(cfg Config, values map[string]string, seen map[string]bool, output *strings.Builder) {
 	for _, name := range sortedProfileNames(cfg.Profiles) {
 		key := profileActionLockKey(name)
 		if seen[key] {
@@ -681,7 +706,6 @@ func renderConf(cfg Config, existing string) string {
 		output.WriteString("# Enable GitHub Actions Lock for the " + name + " profile.\n")
 		output.WriteString(key + "=" + values[key] + "\n")
 	}
-	return output.String()
 }
 
 func profileActionLockKey(name string) string {

@@ -3,7 +3,6 @@ package app
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -194,12 +193,11 @@ func hasRemote(remotes, wanted string) bool {
 }
 
 func getRemoteBranchSHA(ctx context.Context, root, remote, base string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "ls-remote", "--heads", remote, "refs/heads/"+base)
-	out, err := cmd.CombinedOutput()
+	out, err := gitOutput(ctx, root, nil, "ls-remote", "--heads", remote, gitHeadsPrefix+base)
 	if err != nil {
-		return "", fmt.Errorf("check PR base branch %q on remote %q: %w: %s", base, remote, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("check PR base branch %q on remote %q: %w", base, remote, err)
 	}
-	fields := strings.Fields(string(out))
+	fields := strings.Fields(out)
 	if len(fields) == 0 {
 		return "", fmt.Errorf("PR base branch %q does not exist on remote %q", base, remote)
 	}
@@ -282,7 +280,7 @@ func buildRunSnapshot(ctx context.Context, plan *runPlan) error {
 		return fmt.Errorf("stage snapshot: %w", err)
 	}
 	var err error
-	plan.diff, err = gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, "--no-color", gitDiffUnified3)
+	plan.diff, err = gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
 	if err != nil {
 		return fmt.Errorf("read changes: %w", err)
 	}
@@ -330,16 +328,14 @@ func validateTargetBranch(ctx context.Context, root, current, remote, message, r
 	if branch == current {
 		return "", errors.New("target branch is already checked out; choose a different --branch")
 	}
-	local := exec.CommandContext(ctx, "git", "-C", root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	if err := local.Run(); err == nil {
+	if _, err := gitOutput(ctx, root, nil, "show-ref", "--verify", "--quiet", gitHeadsPrefix+branch); err == nil {
 		return "", fmt.Errorf("local branch %q already exists; choose --branch explicitly", branch)
 	}
-	remoteCheck := exec.CommandContext(ctx, "git", "-C", root, "ls-remote", "--heads", remote, "refs/heads/"+branch)
-	out, err := remoteCheck.CombinedOutput()
+	out, err := gitOutput(ctx, root, nil, "ls-remote", "--heads", remote, gitHeadsPrefix+branch)
 	if err != nil {
-		return "", fmt.Errorf("check remote branch %q: %w: %s", branch, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("check remote branch %q: %w", branch, err)
 	}
-	if len(bytes.TrimSpace(out)) > 0 {
+	if strings.TrimSpace(out) != "" {
 		return "", fmt.Errorf("remote branch %q already exists; choose --branch explicitly", branch)
 	}
 	return branch, nil
@@ -435,7 +431,7 @@ func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (stri
 	if err := verifyMaintenanceSnapshot(ctx, plan.root, plan.reviewedTree, tree); err != nil {
 		return "", "", fmt.Errorf("verify reviewed files after Actions Lock: %w; no commit was made. Review the current changes and rerun", err)
 	}
-	diff, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, "--no-color", gitDiffUnified3)
+	diff, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
 	if err != nil {
 		return "", "", fmt.Errorf("read maintenance changes: %w", err)
 	}
@@ -460,7 +456,7 @@ func (a *App) commitReviewedSnapshot(ctx context.Context, plan runPlan) error {
 	if _, err := gitOutput(ctx, plan.root, nil, "add", "-A"); err != nil {
 		return fmt.Errorf("stage changes on %s: %w", plan.branch, err)
 	}
-	actual, err := gitOutput(ctx, plan.root, nil, "diff", gitDiffCached, gitDiffNoExtDiff, "--no-color", gitDiffUnified3)
+	actual, err := gitOutput(ctx, plan.root, nil, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
 	if err != nil {
 		return fmt.Errorf("verify staged snapshot on %s: %w", plan.branch, err)
 	}
@@ -516,6 +512,8 @@ const (
 	gitDiffNoExtDiff = "--no-ext-diff"
 	gitDiffUnified3  = "--unified=3"
 	gitDiffNameOnly  = "--name-only"
+	gitNoColor       = "--no-color"
+	gitHeadsPrefix   = "refs/heads/"
 )
 
 // verifyMaintenanceSnapshot permits Actions Lock to update its lockfile and
@@ -631,19 +629,26 @@ func yamlScalarEnd(line string, start int) int {
 	if start >= len(line) {
 		return start
 	}
-	if line[start] == '"' || line[start] == '\'' {
-		quote := line[start]
-		for i := start + 1; i < len(line); i++ {
-			if line[i] == '\\' && i+1 < len(line) {
-				i++
-				continue
-			}
-			if line[i] == quote {
-				return i + 1
-			}
-		}
-		return len(line)
+	if quote := line[start]; quote == '"' || quote == '\'' {
+		return quotedYAMLScalarEnd(line, start, quote)
 	}
+	return plainYAMLScalarEnd(line, start)
+}
+
+func quotedYAMLScalarEnd(line string, start int, quote byte) int {
+	for i := start + 1; i < len(line); i++ {
+		if line[i] == '\\' && i+1 < len(line) {
+			i++
+			continue
+		}
+		if line[i] == quote {
+			return i + 1
+		}
+	}
+	return len(line)
+}
+
+func plainYAMLScalarEnd(line string, start int) int {
 	for i := start; i < len(line); i++ {
 		if line[i] == ' ' || line[i] == '\t' || line[i] == '#' {
 			return i
