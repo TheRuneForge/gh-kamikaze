@@ -2,12 +2,73 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestMain(m *testing.M) {
+	switch filepath.Base(os.Args[0]) {
+	case "gh":
+		os.Exit(runFixtureGH(os.Args[1:]))
+	case "claude":
+		os.Exit(runFixtureClaude())
+	default:
+		os.Exit(m.Run())
+	}
+}
+
+func runFixtureGH(args []string) int {
+	if logPath := os.Getenv("GH_LOG"); logPath != "" {
+		log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		if _, err := fmt.Fprintln(log, strings.Join(args, " ")); err != nil {
+			_ = log.Close()
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		if err := log.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+	}
+	if len(args) < 2 {
+		fmt.Fprintf(os.Stderr, "unexpected gh args: %s\n", strings.Join(args, " "))
+		return 2
+	}
+	switch strings.Join(args[:2], " ") {
+	case "auth status":
+		fmt.Println("Logged in")
+	case "pr create":
+		fmt.Println("https://github.com/acme/demo/pull/42")
+	case "pr merge":
+		if os.Getenv("GH_FAIL_MERGE") == "1" {
+			fmt.Fprintln(os.Stderr, "simulated merge setup failure")
+			return 1
+		}
+		fmt.Println("Auto-merge enabled")
+	default:
+		fmt.Fprintf(os.Stderr, "unexpected gh args: %s\n", strings.Join(args, " "))
+		return 2
+	}
+	return 0
+}
+
+func runFixtureClaude() int {
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Print("chore: update tracked.txt and untracked.txt\n\nAutomate the local changes to pull request flow.\n")
+	return 0
+}
 
 func TestVerifyMaintenanceSnapshotAllowsOnlyWorkflowDependencyUpdates(t *testing.T) {
 	repo, _, _ := setupFixture(t)
@@ -332,26 +393,14 @@ func setupFixture(t *testing.T) (repo, remote, bin string) {
 	mustGit(t, repo, "push", "-u", "origin", "main")
 	mustGit(t, repo, "remote", "set-head", "origin", "main")
 
-	writeFile(t, filepath.Join(bin, "gh"), `#!/bin/sh
-printf '%s\n' "$*" >> "$GH_LOG"
-case "$1 $2" in
-  "auth status") echo "Logged in" ;;
-  "pr create") echo "https://github.com/acme/demo/pull/42" ;;
-  "pr merge")
-    if [ "${GH_FAIL_MERGE:-}" = "1" ]; then echo "simulated merge setup failure" >&2; exit 1; fi
-    echo "Auto-merge enabled" ;;
-  *) echo "unexpected gh args: $*" >&2; exit 2 ;;
-esac
-`)
-	writeFile(t, filepath.Join(bin, "claude"), `#!/bin/sh
-cat >/dev/null
-printf 'chore: update tracked.txt and untracked.txt\n\nAutomate the local changes to pull request flow.\n'
-`)
-	if err := os.Chmod(filepath.Join(bin, "gh"), 0o500); err != nil {
+	testBinary, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(filepath.Join(bin, "claude"), 0o500); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"gh", "claude"} {
+		if err := os.Symlink(testBinary, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return repo, remote, bin
 }
