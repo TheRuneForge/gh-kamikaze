@@ -315,10 +315,10 @@ func setupFixture(t *testing.T) (repo, remote, bin string) {
 	repo = filepath.Join(root, "repo")
 	remote = filepath.Join(root, "remote.git")
 	bin = filepath.Join(root, "bin")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
+	if err := os.MkdirAll(repo, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(bin, 0o755); err != nil {
+	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, repo, "init", "-b", "main")
@@ -347,10 +347,10 @@ esac
 cat >/dev/null
 printf 'chore: update tracked.txt and untracked.txt\n\nAutomate the local changes to pull request flow.\n'
 `)
-	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
+	if err := os.Chmod(filepath.Join(bin, "gh"), 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(filepath.Join(bin, "claude"), 0o755); err != nil {
+	if err := os.Chmod(filepath.Join(bin, "claude"), 0o500); err != nil {
 		t.Fatal(err)
 	}
 	return repo, remote, bin
@@ -399,7 +399,7 @@ func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GH_LOG", filepath.Join(t.TempDir(), "gh.log"))
 
-	if err := os.MkdirAll(filepath.Join(repo, "a b"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, "a b"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(repo, "a b", "file name.txt"), "space in path\n")
