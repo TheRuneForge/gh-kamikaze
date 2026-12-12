@@ -62,6 +62,12 @@ func runFixtureGH(args []string) int {
 }
 
 func runFixtureClaude() int {
+	if logPath := os.Getenv("CLAUDE_LOG"); logPath != "" {
+		if err := os.WriteFile(logPath, []byte("called"), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
 	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -471,5 +477,104 @@ func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
 		if _, err := runGit(repo, "cat-file", "-e", "HEAD:"+name); err != nil {
 			t.Errorf("changed path %q was not committed: %v", name, err)
 		}
+	}
+}
+
+func TestRunCleanRepositorySkipsAICommitMessageGeneration(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(oldWD)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	claudeLog := filepath.Join(t.TempDir(), "claude.log")
+	t.Setenv("CLAUDE_LOG", claudeLog)
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err = a.runAt(context.Background(), Options{AI: true, Base: "main", NoAutoMerge: true}, repo)
+	if err != ErrNoChanges {
+		t.Fatalf("runAt() error = %v, want ErrNoChanges", err)
+	}
+	if _, err := os.Stat(claudeLog); err == nil {
+		t.Fatal("AI commit-message generation ran for a clean repository")
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func TestResolveRunBaseTreatsWhitespaceAsInferred(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	branch := strings.TrimSpace(mustGit(t, repo, "branch", "--show-current"))
+	mustGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
+	_, _, err := resolveRunBase(context.Background(), repo, "origin", branch, "   ")
+	if err == nil || !strings.Contains(err.Error(), "remote-tracking branch origin/main is missing") {
+		t.Fatalf("resolveRunBase() error = %v, want missing inferred tracking branch", err)
+	}
+}
+
+func TestCleanupEmptyMaintenanceBranchPreservesChangedTip(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	originalBranch := strings.TrimSpace(mustGit(t, repo, "branch", "--show-current"))
+	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+	branch := "kamikaze/maintenance"
+	mustGit(t, repo, "switch", "-c", branch)
+	writeFile(t, filepath.Join(repo, "maintenance.txt"), "concurrent change\n")
+	mustGit(t, repo, "add", "-A")
+	mustGit(t, repo, "commit", "-m", "test: advance maintenance branch")
+	advancedSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+
+	err := cleanupEmptyMaintenanceBranch(context.Background(), runPlan{
+		root: repo, branchNow: originalBranch, branch: branch, branchStartSHA: startSHA,
+	})
+	if err == nil {
+		t.Fatal("cleanup should preserve a branch whose tip changed")
+	}
+	currentBranch := strings.TrimSpace(mustGit(t, repo, "branch", "--show-current"))
+	if currentBranch != originalBranch {
+		t.Fatalf("current branch = %q, want %q", currentBranch, originalBranch)
+	}
+	retainedSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", gitHeadsPrefix+branch))
+	if retainedSHA != advancedSHA {
+		t.Fatalf("retained branch SHA = %q, want %q", retainedSHA, advancedSHA)
+	}
+}
+
+func TestCleanupEmptyMaintenanceBranchDeletesUnchangedTip(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	originalBranch := strings.TrimSpace(mustGit(t, repo, "branch", "--show-current"))
+	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+	branch := "kamikaze/maintenance"
+	mustGit(t, repo, "switch", "-c", branch)
+
+	err := cleanupEmptyMaintenanceBranch(context.Background(), runPlan{
+		root: repo, branchNow: originalBranch, branch: branch, branchStartSHA: startSHA,
+	})
+	if err != ErrNoChanges {
+		t.Fatalf("cleanup error = %v, want ErrNoChanges", err)
+	}
+	if _, err := runGit(repo, "show-ref", "--verify", "--quiet", gitHeadsPrefix+branch); err == nil {
+		t.Fatal("unchanged temporary branch was not deleted")
+	}
+}
+
+func TestVerifyMaintenanceSnapshotRejectsWorkflowModeChanges(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n")
+	mustGit(t, repo, "add", "-A")
+	mustGit(t, repo, "commit", "-m", "test: create reviewed workflow")
+	reviewedTree := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD^{tree}"))
+	mustGit(t, repo, "update-index", "--chmod=+x", "--", filepath.ToSlash(filepath.Join(".github", "workflows", "ci.yml")))
+	maintenanceTree := strings.TrimSpace(mustGit(t, repo, "write-tree"))
+	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {
+		t.Fatal("workflow executable-bit changes should be rejected")
 	}
 }

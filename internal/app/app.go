@@ -68,6 +68,7 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 
 type runPlan struct {
 	root, branchNow, base, remote          string
+	branchStartSHA                         string
 	localCommitsAhead                      int
 	indexPath                              string
 	indexEnv                               map[string]string
@@ -163,7 +164,8 @@ func resolveRunBase(ctx context.Context, root, remote, branchNow, requested stri
 		return "", 0, fmt.Errorf("remote %q has no usable URL: %w", remote, err)
 	}
 	base := strings.TrimSpace(requested)
-	if base == "" {
+	explicitBase := base != ""
+	if !explicitBase {
 		base, err = detectBase(ctx, root, remote)
 		if err != nil {
 			return "", 0, err
@@ -179,7 +181,7 @@ func resolveRunBase(ctx context.Context, root, remote, branchNow, requested stri
 	if err != nil {
 		return "", 0, err
 	}
-	ahead, err := validateTrackingBase(ctx, root, remote, base, branchNow, requested, sha)
+	ahead, err := validateTrackingBase(ctx, root, remote, base, branchNow, explicitBase, sha)
 	return base, ahead, err
 }
 
@@ -204,8 +206,8 @@ func getRemoteBranchSHA(ctx context.Context, root, remote, base string) (string,
 	return fields[0], nil
 }
 
-func validateTrackingBase(ctx context.Context, root, remote, base, branchNow, requested, remoteSHA string) (int, error) {
-	if requested != "" {
+func validateTrackingBase(ctx context.Context, root, remote, base, branchNow string, explicitBase bool, remoteSHA string) (int, error) {
+	if explicitBase {
 		return 0, nil
 	}
 	tracking := "refs/remotes/" + remote + "/" + base
@@ -256,6 +258,9 @@ func prepareRunPlan(ctx context.Context, plan runPlan, opts Options) (runPlan, e
 	if err := buildRunSnapshot(ctx, &plan); err != nil {
 		_ = os.Remove(plan.indexPath)
 		return runPlan{}, err
+	}
+	if strings.TrimSpace(plan.diff) == "" && !plan.runActionsLock {
+		return plan, nil
 	}
 	if len(plan.diff) > maxPromptDiff && opts.Message == "" && opts.AI {
 		return runPlan{}, fmt.Errorf("diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(plan.diff))
@@ -385,6 +390,11 @@ func (a *App) executeRunPlan(ctx context.Context, plan runPlan, opts Options) er
 	if _, err := gitOutput(ctx, plan.root, nil, "switch", "-c", plan.branch); err != nil {
 		return fmt.Errorf("create branch (your changes remain on %s): %w", plan.branchNow, err)
 	}
+	branchStartSHA, err := gitOutput(ctx, plan.root, nil, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return fmt.Errorf("record temporary branch start: %w", err)
+	}
+	plan.branchStartSHA = strings.TrimSpace(branchStartSHA)
 	if plan.runActionsLock {
 		var err error
 		plan.diff, plan.changedPathRecords, err = a.runActionsLockMaintenance(ctx, plan)
@@ -446,8 +456,11 @@ func cleanupEmptyMaintenanceBranch(ctx context.Context, plan runPlan) error {
 	if _, err := gitOutput(ctx, plan.root, nil, "switch", plan.branchNow); err != nil {
 		return fmt.Errorf("maintenance produced no changes, and switching back to %s failed; temporary branch %s remains: %w", plan.branchNow, plan.branch, err)
 	}
-	if _, err := gitOutput(ctx, plan.root, nil, "branch", "-D", plan.branch); err != nil {
-		return fmt.Errorf("maintenance produced no changes; switched back to %s but could not remove temporary branch %s: %w", plan.branchNow, plan.branch, err)
+	if plan.branchStartSHA == "" {
+		return fmt.Errorf("maintenance produced no changes; switched back to %s but the temporary branch start SHA is unavailable, so %s was preserved", plan.branchNow, plan.branch)
+	}
+	if _, err := gitOutput(ctx, plan.root, nil, "update-ref", "-d", gitHeadsPrefix+plan.branch, plan.branchStartSHA); err != nil {
+		return fmt.Errorf("maintenance produced no changes; switched back to %s but temporary branch %s moved after creation and was preserved: %w", plan.branchNow, plan.branch, err)
 	}
 	return ErrNoChanges
 }
@@ -541,6 +554,17 @@ func verifyMaintenancePath(ctx context.Context, root, reviewedTree, maintenanceT
 		(!strings.HasSuffix(path, ".yml") && !strings.HasSuffix(path, ".yaml")) {
 		return fmt.Errorf("file %s changed outside Actions Lock outputs", path)
 	}
+	reviewedMode, reviewedType, err := readGitTreeEntry(ctx, root, reviewedTree, path)
+	if err != nil {
+		return fmt.Errorf("read reviewed workflow metadata for %s: %w", path, err)
+	}
+	maintenanceMode, maintenanceType, err := readGitTreeEntry(ctx, root, maintenanceTree, path)
+	if err != nil {
+		return fmt.Errorf("read maintained workflow metadata for %s: %w", path, err)
+	}
+	if reviewedMode != maintenanceMode || reviewedType != maintenanceType {
+		return fmt.Errorf("workflow %s changed file mode or object type (reviewed %s %s, maintained %s %s)", path, reviewedMode, reviewedType, maintenanceMode, maintenanceType)
+	}
 	reviewed, err := gitOutput(ctx, root, nil, "show", reviewedTree+":"+path)
 	if err != nil {
 		return fmt.Errorf("read reviewed workflow %s: %w", path, err)
@@ -553,6 +577,18 @@ func verifyMaintenancePath(ctx context.Context, root, reviewedTree, maintenanceT
 		return fmt.Errorf("workflow %s changed outside dependency references", path)
 	}
 	return nil
+}
+
+func readGitTreeEntry(ctx context.Context, root, tree, path string) (string, string, error) {
+	entry, err := gitOutput(ctx, root, nil, "ls-tree", tree, "--", path)
+	if err != nil {
+		return "", "", err
+	}
+	fields := strings.Fields(entry)
+	if len(fields) < 3 {
+		return "", "", fmt.Errorf("tree entry for %s is missing", path)
+	}
+	return fields[0], fields[1], nil
 }
 
 func normalizeWorkflowUses(contents string) string {

@@ -24,7 +24,7 @@ func TestApplyProfileFlagsPreservesExplicitBooleans(t *testing.T) {
 	}{
 		{name: "profile default", profileActionLock: true, want: true},
 		{name: "disabled profile remains disabled", profileActionLock: false, want: false},
-		{name: "explicit action lock false", actionLockSet: true, actionLockValue: false, want: false},
+		{name: "explicit action lock false", actionLockSet: true, actionLockValue: false, profileActionLock: true, want: false},
 		{name: "explicit action lock true", actionLockSet: true, actionLockValue: true, profileActionLock: false, want: true},
 		{name: "explicit no action lock true", noActionLockSet: true, noActionLockValue: true, profileActionLock: true, want: false},
 		{name: "explicit no action lock false", noActionLockSet: true, noActionLockValue: false, profileActionLock: true, want: true},

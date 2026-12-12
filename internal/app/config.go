@@ -47,9 +47,10 @@ type configFileData struct {
 }
 
 const (
-	defaultProfile      = "default"
-	profileConfigPrefix = "PROFILE."
-	actionLockSuffix    = ".ACTION_LOCK"
+	defaultProfile       = "default"
+	profileConfigPrefix  = "PROFILE."
+	actionLockSuffix     = ".ACTION_LOCK"
+	maxProfileNameLength = 128
 )
 
 // DefaultConfigPath returns the standard per-user JSON configuration path.
@@ -185,7 +186,7 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	if !files.jsonExists && !files.confExists {
 		return defaultConfig(), nil
 	}
-	load := configLoadContext{path: path, confPath: confPath, reader: bufio.NewReader(in), out: out, options: options}
+	load := configLoadContext{path: path, confPath: confPath, reader: bufferedReader(in), out: out, options: options}
 	return parseAndReconcileConfig(files, load)
 }
 
@@ -445,9 +446,16 @@ func mustEncodeConfig(cfg Config) []byte {
 
 func validateConfig(cfg Config, path string) error {
 	for name := range cfg.Profiles {
-		if name == "" || name != strings.TrimSpace(name) || strings.ContainsAny(name, "=\r\n") {
-			return fmt.Errorf("invalid profile name %q in %s", name, path)
+		if err := validateProfileName(name); err != nil {
+			return fmt.Errorf("%w in %s", err, path)
 		}
+	}
+	return nil
+}
+
+func validateProfileName(name string) error {
+	if name == "" || name != strings.TrimSpace(name) || strings.ContainsAny(name, "=\r\n") || len(name) > maxProfileNameLength {
+		return fmt.Errorf("invalid profile name %q (maximum %d bytes)", name, maxProfileNameLength)
 	}
 	return nil
 }
@@ -494,6 +502,13 @@ func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, op
 	return parseConfEntries(contents, load)
 }
 
+func bufferedReader(in io.Reader) *bufio.Reader {
+	if reader, ok := in.(*bufio.Reader); ok {
+		return reader
+	}
+	return bufio.NewReader(in)
+}
+
 func parseConfEntries(contents string, load configLoadContext) (Config, error) {
 	cfg := Config{Profiles: make(map[string]ProfileSettings)}
 	seen := make(map[string]bool)
@@ -527,8 +542,8 @@ func parseConfEntry(line, path string, lineNo int, load configLoadContext, cfg *
 		return fmt.Errorf("parse %s:%d: unknown configuration variable %q", path, lineNo, key)
 	}
 	profile := strings.TrimSpace(strings.Join(parts[1:len(parts)-1], "."))
-	if profile == "" || strings.ContainsAny(profile, "=\r\n") {
-		return fmt.Errorf("parse %s:%d: invalid profile name %q", path, lineNo, profile)
+	if err := validateProfileName(profile); err != nil {
+		return fmt.Errorf("parse %s:%d: %w", path, lineNo, err)
 	}
 	canonical := profileActionLockKey(profile)
 	if seen[canonical] {
@@ -611,8 +626,8 @@ func parseJSONProfiles(profiles map[string]json.RawMessage, path string, in io.R
 }
 
 func parseJSONProfile(name string, rawSettings json.RawMessage, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (ProfileSettings, error) {
-	if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\r\n") {
-		return ProfileSettings{}, fmt.Errorf("invalid profile name %q in %s", name, path)
+	if err := validateProfileName(name); err != nil {
+		return ProfileSettings{}, fmt.Errorf("parse config %s: %w", path, err)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(rawSettings, &fields); err != nil || fields == nil {

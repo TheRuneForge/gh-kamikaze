@@ -468,3 +468,61 @@ func TestLoadConfigPersistsResolvedInvalidValues(t *testing.T) {
 		t.Fatalf("repaired .conf value was not persisted: %s", confData)
 	}
 }
+
+func TestLoadConfigReusesReaderAcrossInvalidValueAndConflictPrompts(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := defaultConfPath(jsonPath)
+	if err := os.WriteFile(jsonPath, []byte("{\"profiles\":{\"release\":{\"action_lock\":true}}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, []byte("PROFILE.release.ACTION_LOCK=enabled\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	cfg, err := loadConfigWithIOOptions(jsonPath, strings.NewReader("2\n2\n"), &output, ConfigLoadOptions{})
+	if err != nil {
+		t.Fatalf("loadConfigWithIOOptions() error = %v; output: %s", err, output.String())
+	}
+	if !cfg.Profiles["release"].ActionLock {
+		t.Fatal("second prompt should select the JSON value")
+	}
+}
+
+func TestLoadConfigRejectsOversizedProfileNameWithoutWriting(t *testing.T) {
+	longName := strings.Repeat("x", 65_536)
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := defaultConfPath(jsonPath)
+	jsonData := []byte("{\"profiles\":{\"" + longName + "\":{\"action_lock\":true}}}")
+	confData := []byte("PROFILE.default.ACTION_LOCK=false\n")
+	if err := os.WriteFile(jsonPath, jsonData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, confData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := loadConfigWithIOOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true})
+	if err == nil {
+		t.Fatal("oversized profile name should be rejected")
+	}
+	gotJSON, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotConf, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotJSON) != string(jsonData) || string(gotConf) != string(confData) {
+		t.Fatal("configuration files changed after rejecting an oversized profile name")
+	}
+}
+
+func TestConfParserRejectsProfileNamesOverLimit(t *testing.T) {
+	name := strings.Repeat("x", maxProfileNameLength+1)
+	_, err := parseConfWithOptions("PROFILE."+name+".ACTION_LOCK=true\n", "test.conf", strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true})
+	if err == nil {
+		t.Fatal("oversized .conf profile name should be rejected")
+	}
+}
