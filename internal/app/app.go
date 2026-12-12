@@ -12,8 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Options controls one complete working-tree-to-pull-request run.
@@ -201,7 +202,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if _, err := gitOutput(ctx, root, indexEnv, "add", "-A"); err != nil {
 		return fmt.Errorf("stage snapshot: %w", err)
 	}
-	diff, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3")
+	diff, err := gitOutput(ctx, root, indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, "--no-color", gitDiffUnified3)
 	if err != nil {
 		return fmt.Errorf("read changes: %w", err)
 	}
@@ -209,7 +210,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if err != nil {
 		return fmt.Errorf("record reviewed snapshot: %w", err)
 	}
-	changedPathRecords, err := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--name-only", "-z")
+	changedPathRecords, err := gitOutput(ctx, root, indexEnv, "diff", gitDiffCached, gitDiffNameOnly, "-z")
 	if err != nil {
 		return fmt.Errorf("read changed file paths: %w", err)
 	}
@@ -282,7 +283,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 			fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
 		}
 		fmt.Fprintf(a.Out, "\nCommit:\n%s\n\nChanges:\n", message)
-		stat, _ := gitOutput(ctx, root, indexEnv, "diff", "--cached", "--stat")
+		stat, _ := gitOutput(ctx, root, indexEnv, "diff", gitDiffCached, "--stat")
 		fmt.Fprintln(a.Out, stat)
 		if !opts.NoAutoMerge {
 			fmt.Fprintln(a.Out, "PR: create with --fill-verbose; enable squash auto-merge")
@@ -339,11 +340,11 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 		if err := verifyMaintenanceSnapshot(ctx, root, reviewedTree, maintenanceTree); err != nil {
 			return fmt.Errorf("verify reviewed files after Actions Lock: %w; no commit was made. Review the current changes and rerun", err)
 		}
-		diff, err = gitOutput(ctx, root, indexEnv, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3")
+		diff, err = gitOutput(ctx, root, indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, "--no-color", gitDiffUnified3)
 		if err != nil {
 			return fmt.Errorf("read maintenance changes: %w", err)
 		}
-		changedPathRecords, err = gitOutput(ctx, root, indexEnv, "diff", "--cached", "--name-only", "-z")
+		changedPathRecords, err = gitOutput(ctx, root, indexEnv, "diff", gitDiffCached, gitDiffNameOnly, "-z")
 		if err != nil {
 			return fmt.Errorf("read maintenance file paths: %w", err)
 		}
@@ -377,7 +378,7 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if _, err := gitOutput(ctx, root, nil, "add", "-A"); err != nil {
 		return fmt.Errorf("stage changes on %s: %w", branch, err)
 	}
-	actualDiff, err := gitOutput(ctx, root, nil, "diff", "--cached", "--no-ext-diff", "--no-color", "--unified=3")
+	actualDiff, err := gitOutput(ctx, root, nil, "diff", gitDiffCached, gitDiffNoExtDiff, "--no-color", gitDiffUnified3)
 	if err != nil {
 		return fmt.Errorf("verify staged snapshot on %s: %w", branch, err)
 	}
@@ -423,52 +424,145 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	return nil
 }
 
-var workflowUsesPattern = regexp.MustCompile("(?m)^([ \\t]*-?[ \\t]*uses:[ \\t]*)([^@ \\t#]+@)([^ \\t#]+)(.*)$")
+const (
+	gitDiffCached    = "--cached"
+	gitDiffNoExtDiff = "--no-ext-diff"
+	gitDiffUnified3  = "--unified=3"
+	gitDiffNameOnly  = "--name-only"
+)
 
 // verifyMaintenanceSnapshot permits Actions Lock to update its lockfile and
 // workflow dependency references, but rejects unrelated concurrent edits.
 func verifyMaintenanceSnapshot(ctx context.Context, root, reviewedTree, maintenanceTree string) error {
 	reviewedTree = strings.TrimSpace(reviewedTree)
 	maintenanceTree = strings.TrimSpace(maintenanceTree)
-	changed, err := gitOutput(ctx, root, nil, "diff", "--name-only", "-z", reviewedTree, maintenanceTree)
+	changed, err := gitOutput(ctx, root, nil, "diff", gitDiffNameOnly, "-z", reviewedTree, maintenanceTree)
 	if err != nil {
 		return fmt.Errorf("compare reviewed and maintenance trees: %w", err)
 	}
 	for _, path := range strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00") {
-		if path == "" {
-			continue
+		if err := verifyMaintenancePath(ctx, root, reviewedTree, maintenanceTree, path); err != nil {
+			return err
 		}
-		if path == ".github/workflows/actions.lock" {
-			continue
-		}
-		if strings.HasPrefix(path, ".github/workflows/") &&
-			(strings.HasSuffix(path, ".yml") || strings.HasSuffix(path, ".yaml")) {
-			reviewed, err := gitOutput(ctx, root, nil, "show", reviewedTree+":"+path)
-			if err != nil {
-				return fmt.Errorf("read reviewed workflow %s: %w", path, err)
-			}
-			maintenance, err := gitOutput(ctx, root, nil, "show", maintenanceTree+":"+path)
-			if err != nil {
-				return fmt.Errorf("read maintained workflow %s: %w", path, err)
-			}
-			if normalizeWorkflowUses(reviewed) != normalizeWorkflowUses(maintenance) {
-				return fmt.Errorf("workflow %s changed outside dependency references", path)
-			}
-			continue
-		}
+	}
+	return nil
+}
+
+func verifyMaintenancePath(ctx context.Context, root, reviewedTree, maintenanceTree, path string) error {
+	if path == "" || path == ".github/workflows/actions.lock" {
+		return nil
+	}
+	if !strings.HasPrefix(path, ".github/workflows/") ||
+		(!strings.HasSuffix(path, ".yml") && !strings.HasSuffix(path, ".yaml")) {
 		return fmt.Errorf("file %s changed outside Actions Lock outputs", path)
+	}
+	reviewed, err := gitOutput(ctx, root, nil, "show", reviewedTree+":"+path)
+	if err != nil {
+		return fmt.Errorf("read reviewed workflow %s: %w", path, err)
+	}
+	maintenance, err := gitOutput(ctx, root, nil, "show", maintenanceTree+":"+path)
+	if err != nil {
+		return fmt.Errorf("read maintained workflow %s: %w", path, err)
+	}
+	if normalizeWorkflowUses(reviewed) != normalizeWorkflowUses(maintenance) {
+		return fmt.Errorf("workflow %s changed outside dependency references", path)
 	}
 	return nil
 }
 
 func normalizeWorkflowUses(contents string) string {
-	return workflowUsesPattern.ReplaceAllStringFunc(contents, func(line string) string {
-		parts := workflowUsesPattern.FindStringSubmatch(line)
-		if len(parts) != 5 {
-			return line
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte(contents), &document); err != nil || len(document.Content) == 0 {
+		return contents
+	}
+	jobs := yamlMappingValue(document.Content[0], "jobs")
+	if jobs == nil || jobs.Kind != yaml.MappingNode {
+		return contents
+	}
+	lines := strings.Split(contents, "\n")
+	for i := 1; i < len(jobs.Content); i += 2 {
+		job := jobs.Content[i]
+		if job.Kind != yaml.MappingNode {
+			continue
 		}
-		return parts[1] + parts[2] + "<ACTION_VERSION>" + parts[4]
-	})
+		normalizeWorkflowUseNode(lines, yamlMappingValue(job, "uses"))
+		steps := yamlMappingValue(job, "steps")
+		if steps == nil || steps.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, step := range steps.Content {
+			if step.Kind == yaml.MappingNode {
+				normalizeWorkflowUseNode(lines, yamlMappingValue(step, "uses"))
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func yamlMappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func normalizeWorkflowUseNode(lines []string, node *yaml.Node) {
+	if node == nil || node.Kind != yaml.ScalarNode || !strings.Contains(node.Value, "@") || node.Line < 1 || node.Line > len(lines) {
+		return
+	}
+	lineIndex := node.Line - 1
+	line := lines[lineIndex]
+	start := node.Column - 1
+	end := yamlScalarEnd(line, start)
+	if start < 0 || end <= start || end > len(line) {
+		return
+	}
+	raw := line[start:end]
+	value := raw
+	quote := byte(0)
+	if len(raw) >= 2 && (raw[0] == '"' || raw[0] == '\'') && raw[len(raw)-1] == raw[0] {
+		quote = raw[0]
+		value = raw[1 : len(raw)-1]
+	}
+	at := strings.LastIndex(value, "@")
+	if at < 0 {
+		return
+	}
+	normalized := value[:at+1] + "<ACTION_VERSION>"
+	if quote != 0 {
+		normalized = string(quote) + normalized + string(quote)
+	}
+	lines[lineIndex] = line[:start] + normalized + line[end:]
+}
+
+func yamlScalarEnd(line string, start int) int {
+	if start >= len(line) {
+		return start
+	}
+	if line[start] == '"' || line[start] == '\'' {
+		quote := line[start]
+		for i := start + 1; i < len(line); i++ {
+			if line[i] == '\\' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if line[i] == quote {
+				return i + 1
+			}
+		}
+		return len(line)
+	}
+	for i := start; i < len(line); i++ {
+		if line[i] == ' ' || line[i] == '\t' || line[i] == '#' {
+			return i
+		}
+	}
+	return len(line)
 }
 
 // RunAll processes local repositories sequentially beneath ~/github. It never
@@ -483,59 +577,72 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("resolve repository root: %w", err)
 	}
-	info, err := os.Stat(root)
+	repositories, err := discoverRepositories(root)
 	if err != nil {
-		return fmt.Errorf("repository root %q: %w", root, err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("repository root %q is not a directory", root)
-	}
-
-	var repositories []string
-	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
-		repositories = append(repositories, root)
-	} else {
-		err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if !entry.IsDir() {
-				return nil
-			}
-			if entry.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			if _, statErr := os.Stat(filepath.Join(path, ".git")); statErr == nil {
-				repositories = append(repositories, path)
-				return filepath.SkipDir
-			}
-			return nil
-		})
-		if err != nil {
-			return fmt.Errorf("discover local repositories beneath %s: %w", root, err)
-		}
+		return err
 	}
 	if len(repositories) == 0 {
 		return fmt.Errorf("no local Git repositories found beneath %s", root)
 	}
-
 	if opts.ActionLock && !opts.DryRun {
-		if _, err := exec.LookPath("gh"); err != nil {
-			return errors.New("GitHub CLI (gh) is required and must be on PATH")
+		if err := prepareBatchActionLock(ctx, repositories[0], a.Out); err != nil {
+			return err
 		}
-		if _, err := ghOutput(ctx, repositories[0], "auth", "status"); err != nil {
-			return fmt.Errorf("GitHub CLI is not authenticated; run gh auth login first: %w", err)
-		}
-		if _, err := ghOutput(ctx, repositories[0], "actions-importer", "update"); err != nil {
-			return fmt.Errorf("update Actions Importer extension: %w", err)
-		}
-		fmt.Fprintln(a.Out, "✓ Actions Importer extension updated once for the batch")
 		opts.skipImporterUpdate = true
 	}
+	return a.runRepositories(ctx, opts, repositories)
+}
 
-	var failed []string
-	var failureDetails []string
-	var skipped []string
+func discoverRepositories(root string) ([]string, error) {
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, fmt.Errorf("repository root %q: %w", root, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("repository root %q is not a directory", root)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		return []string{root}, nil
+	}
+	var repositories []string
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		if entry.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if _, statErr := os.Stat(filepath.Join(path, ".git")); statErr == nil {
+			repositories = append(repositories, path)
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("discover local repositories beneath %s: %w", root, err)
+	}
+	return repositories, nil
+}
+
+func prepareBatchActionLock(ctx context.Context, repo string, out io.Writer) error {
+	if _, err := exec.LookPath("gh"); err != nil {
+		return errors.New("GitHub CLI (gh) is required and must be on PATH")
+	}
+	if _, err := ghOutput(ctx, repo, "auth", "status"); err != nil {
+		return fmt.Errorf("GitHub CLI is not authenticated; run gh auth login first: %w", err)
+	}
+	if _, err := ghOutput(ctx, repo, "actions-importer", "update"); err != nil {
+		return fmt.Errorf("update Actions Importer extension: %w", err)
+	}
+	fmt.Fprintln(out, "✓ Actions Importer extension updated once for the batch")
+	return nil
+}
+
+func (a *App) runRepositories(ctx context.Context, opts Options, repositories []string) error {
+	var failed, failureDetails, skipped []string
 	for _, repository := range repositories {
 		fmt.Fprintf(a.Out, "\n=== %s ===\n", repository)
 		if err := a.runAt(ctx, opts, repository); err != nil {

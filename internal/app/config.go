@@ -33,7 +33,11 @@ type ConfigLoadOptions struct {
 	DryRun        bool
 }
 
-const defaultProfile = "default"
+const (
+	defaultProfile      = "default"
+	profileConfigPrefix = "PROFILE."
+	actionLockSuffix    = ".ACTION_LOCK"
+)
 
 // DefaultConfigPath returns the standard per-user JSON configuration path.
 func DefaultConfigPath() (string, error) {
@@ -172,144 +176,177 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 	}
 	path = filepath.Clean(path)
 	confPath := defaultConfPath(path)
-	writeConfig := func(target string, data []byte) error {
-		if options.DryRun {
-			return nil
-		}
-		return writeAtomic(target, data)
+	jsonData, confData, jsonExists, confExists, err := readConfigFiles(path, confPath)
+	if err != nil {
+		return Config{}, err
 	}
-	jsonData, jsonErr := os.ReadFile(path)
-	confData, confErr := os.ReadFile(confPath)
-	if jsonErr != nil && !errors.Is(jsonErr, os.ErrNotExist) {
-		return Config{}, fmt.Errorf("read config %s: %w", path, jsonErr)
-	}
-	if confErr != nil && !errors.Is(confErr, os.ErrNotExist) {
-		return Config{}, fmt.Errorf("read config %s: %w", confPath, confErr)
-	}
-
-	jsonExists := jsonErr == nil
-	confExists := confErr == nil
-	jsonRepaired := jsonExists && hasInvalidJSONBool(jsonData)
-	confRepaired := confExists && hasInvalidConfBool(string(confData))
 	if !jsonExists && !confExists {
 		return defaultConfig(), nil
 	}
-
-	var jsonCfg, confCfg Config
 	reader := bufio.NewReader(in)
+	jsonCfg, confCfg, err := parseConfigFiles(jsonData, confData, path, confPath, jsonExists, confExists, reader, out, options)
+	if err != nil {
+		return Config{}, err
+	}
+	jsonRepaired := jsonExists && hasInvalidJSONBool(jsonData)
+	confRepaired := confExists && hasInvalidConfBool(string(confData))
+	if jsonExists && !confExists {
+		return loadJSONOnly(path, confPath, jsonData, &jsonCfg, out, options)
+	}
+	if confExists && !jsonExists {
+		return loadConfOnly(path, confPath, confData, &confCfg, out, options)
+	}
+	return reconcileConfigFiles(path, confPath, jsonData, confData, jsonCfg, confCfg, jsonRepaired, confRepaired, reader, out, options)
+}
+
+func readConfigFiles(path, confPath string) ([]byte, []byte, bool, bool, error) {
+	jsonData, jsonErr := os.ReadFile(path)
+	confData, confErr := os.ReadFile(confPath)
+	if jsonErr != nil && !errors.Is(jsonErr, os.ErrNotExist) {
+		return nil, nil, false, false, fmt.Errorf("read config %s: %w", path, jsonErr)
+	}
+	if confErr != nil && !errors.Is(confErr, os.ErrNotExist) {
+		return nil, nil, false, false, fmt.Errorf("read config %s: %w", confPath, confErr)
+	}
+	return jsonData, confData, jsonErr == nil, confErr == nil, nil
+}
+
+func parseConfigFiles(jsonData, confData []byte, path, confPath string, jsonExists, confExists bool, reader *bufio.Reader, out io.Writer, options ConfigLoadOptions) (Config, Config, error) {
+	var jsonCfg, confCfg Config
 	if jsonExists {
 		var err error
 		jsonCfg, err = parseJSONConfig(jsonData, path, reader, out, options)
 		if err != nil {
-			return Config{}, err
+			return Config{}, Config{}, err
 		}
 		if err := validateConfig(jsonCfg, path); err != nil {
-			return Config{}, err
+			return Config{}, Config{}, err
 		}
 	}
 	if confExists {
 		var err error
 		confCfg, err = parseConfWithOptions(string(confData), confPath, reader, out, options)
 		if err != nil {
-			return Config{}, err
+			return Config{}, Config{}, err
 		}
 	}
+	return jsonCfg, confCfg, nil
+}
 
-	switch {
-	case jsonExists && !confExists:
-		addMissingJSONDefaults(jsonData, &jsonCfg, out)
-		if err := writeConfig(confPath, []byte(renderConf(jsonCfg, ""))); err != nil {
-			return Config{}, err
-		}
-		if err := writeConfig(path, mustEncodeConfig(jsonCfg)); err != nil {
-			return Config{}, err
-		}
-		return jsonCfg, nil
-	case confExists && !jsonExists:
-		addMissingDefaults(&confCfg, out)
-		if err := writeConfig(path, mustEncodeConfig(confCfg)); err != nil {
-			return Config{}, err
-		}
-		if err := writeConfig(confPath, []byte(renderConf(confCfg, string(confData)))); err != nil {
-			return Config{}, err
-		}
-		return confCfg, nil
+func writeConfigIfAllowed(path string, data []byte, options ConfigLoadOptions) error {
+	if options.DryRun {
+		return nil
 	}
+	return writeAtomic(path, data)
+}
 
+func loadJSONOnly(path, confPath string, jsonData []byte, cfg *Config, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	addMissingJSONDefaults(jsonData, cfg, out)
+	if err := writeConfigIfAllowed(confPath, []byte(renderConf(*cfg, "")), options); err != nil {
+		return Config{}, err
+	}
+	if err := writeConfigIfAllowed(path, mustEncodeConfig(*cfg), options); err != nil {
+		return Config{}, err
+	}
+	return *cfg, nil
+}
+
+func loadConfOnly(path, confPath string, confData []byte, cfg *Config, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	addMissingDefaults(cfg, out)
+	if err := writeConfigIfAllowed(path, mustEncodeConfig(*cfg), options); err != nil {
+		return Config{}, err
+	}
+	if err := writeConfigIfAllowed(confPath, []byte(renderConf(*cfg, string(confData))), options); err != nil {
+		return Config{}, err
+	}
+	return *cfg, nil
+}
+
+func reconcileConfigFiles(path, confPath string, jsonData, confData []byte, jsonCfg, confCfg Config, jsonRepaired, confRepaired bool, reader *bufio.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	jsonMissing := addMissingJSONDefaults(jsonData, &jsonCfg, out)
 	confMissing := addMissingDefaults(&confCfg, io.Discard)
 	if confMissing && !jsonMissing {
-		fmt.Fprintln(out, "[INFO] Missing variable PROFILE.default.ACTION_LOCK; setting it to false")
+		fmt.Fprintf(out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(defaultProfile))
 	}
 	if !reflect.DeepEqual(jsonCfg, confCfg) {
-		if options.UseDefault {
-			if !options.Quiet {
-				fmt.Fprintln(out, "[INFO] Configuration conflict; conflicting values use false (default)")
-			}
-			resolved := Config{Profiles: make(map[string]ProfileSettings)}
-			for name, left := range jsonCfg.Profiles {
-				if right, ok := confCfg.Profiles[name]; ok && left.ActionLock == right.ActionLock {
-					resolved.Profiles[name] = left
-				} else {
-					resolved.Profiles[name] = ProfileSettings{}
-				}
-			}
-			for name := range confCfg.Profiles {
-				if _, ok := resolved.Profiles[name]; !ok {
-					resolved.Profiles[name] = ProfileSettings{}
-				}
-			}
-			addMissingDefaults(&resolved, io.Discard)
-			if err := writeConfig(path, mustEncodeConfig(resolved)); err != nil {
-				return Config{}, err
-			}
-			if err := writeConfig(confPath, []byte(renderConf(resolved, string(confData)))); err != nil {
-				return Config{}, err
-			}
-			return resolved, nil
-		}
-		if options.NoInteractive {
-			return Config{}, errors.New("configuration files differ; use --use-default to resolve without a prompt")
-		}
-		fmt.Fprintln(out, "Configuration files differ:")
-		fmt.Fprintln(out, "1. Use gh-kamikaze.conf and overwrite config.json")
-		fmt.Fprintln(out, "2. Use config.json and update gh-kamikaze.conf")
-		fmt.Fprintln(out, "3. Cancel")
-		fmt.Fprint(out, "Select an option [1/2/3]: ")
-		choice, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return Config{}, fmt.Errorf("read configuration choice: %w", err)
-		}
-		switch strings.TrimSpace(choice) {
-		case "1":
-			if err := writeConfig(path, mustEncodeConfig(confCfg)); err != nil {
-				return Config{}, err
-			}
-			if err := writeConfig(confPath, []byte(renderConf(confCfg, string(confData)))); err != nil {
-				return Config{}, err
-			}
-			return confCfg, nil
-		case "2":
-			if err := writeConfig(confPath, []byte(renderConf(jsonCfg, string(confData)))); err != nil {
-				return Config{}, err
-			}
-			if err := writeConfig(path, mustEncodeConfig(jsonCfg)); err != nil {
-				return Config{}, err
-			}
-			return jsonCfg, nil
-		default:
-			return Config{}, errors.New("configuration synchronization cancelled; no files were changed")
-		}
+		return resolveConfigConflict(path, confPath, confData, jsonCfg, confCfg, reader, out, options)
 	}
 	if jsonMissing || confMissing || jsonRepaired || confRepaired {
-		if err := writeConfig(path, mustEncodeConfig(jsonCfg)); err != nil {
+		if err := writeConfigIfAllowed(path, mustEncodeConfig(jsonCfg), options); err != nil {
 			return Config{}, err
 		}
-		if err := writeConfig(confPath, []byte(renderConf(jsonCfg, string(confData)))); err != nil {
+		if err := writeConfigIfAllowed(confPath, []byte(renderConf(jsonCfg, string(confData))), options); err != nil {
 			return Config{}, err
 		}
 	}
 	return jsonCfg, nil
+}
+
+func resolveConfigConflict(path, confPath string, confData []byte, jsonCfg, confCfg Config, reader *bufio.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	if options.UseDefault {
+		if !options.Quiet {
+			fmt.Fprintln(out, "[INFO] Configuration conflict; conflicting values use false (default)")
+		}
+		resolved := resolveDefaultConfigConflict(jsonCfg, confCfg)
+		if err := writeConfigIfAllowed(path, mustEncodeConfig(resolved), options); err != nil {
+			return Config{}, err
+		}
+		if err := writeConfigIfAllowed(confPath, []byte(renderConf(resolved, string(confData))), options); err != nil {
+			return Config{}, err
+		}
+		return resolved, nil
+	}
+	if options.NoInteractive {
+		return Config{}, errors.New("configuration files differ; use --use-default to resolve without a prompt")
+	}
+	fmt.Fprintln(out, "Configuration files differ:")
+	fmt.Fprintln(out, "1. Use gh-kamikaze.conf and overwrite config.json")
+	fmt.Fprintln(out, "2. Use config.json and update gh-kamikaze.conf")
+	fmt.Fprintln(out, "3. Cancel")
+	fmt.Fprint(out, "Select an option [1/2/3]: ")
+	choice, err := reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return Config{}, fmt.Errorf("read configuration choice: %w", err)
+	}
+	switch strings.TrimSpace(choice) {
+	case "1":
+		if err := writeConfigIfAllowed(path, mustEncodeConfig(confCfg), options); err != nil {
+			return Config{}, err
+		}
+		if err := writeConfigIfAllowed(confPath, []byte(renderConf(confCfg, string(confData))), options); err != nil {
+			return Config{}, err
+		}
+		return confCfg, nil
+	case "2":
+		if err := writeConfigIfAllowed(confPath, []byte(renderConf(jsonCfg, string(confData))), options); err != nil {
+			return Config{}, err
+		}
+		if err := writeConfigIfAllowed(path, mustEncodeConfig(jsonCfg), options); err != nil {
+			return Config{}, err
+		}
+		return jsonCfg, nil
+	default:
+		return Config{}, errors.New("configuration synchronization cancelled; no files were changed")
+	}
+}
+
+func resolveDefaultConfigConflict(jsonCfg, confCfg Config) Config {
+	resolved := Config{Profiles: make(map[string]ProfileSettings)}
+	for name, left := range jsonCfg.Profiles {
+		right, exists := confCfg.Profiles[name]
+		if exists && left.ActionLock == right.ActionLock {
+			resolved.Profiles[name] = left
+		} else {
+			resolved.Profiles[name] = ProfileSettings{}
+		}
+	}
+	for name := range confCfg.Profiles {
+		if _, exists := resolved.Profiles[name]; !exists {
+			resolved.Profiles[name] = ProfileSettings{}
+		}
+	}
+	addMissingDefaults(&resolved, io.Discard)
+	return resolved
 }
 
 func hasInvalidJSONBool(data []byte) bool {
@@ -381,7 +418,7 @@ func addMissingDefaults(cfg *Config, out io.Writer) bool {
 		cfg.Profiles = map[string]ProfileSettings{}
 	}
 	if _, ok := cfg.Profiles[defaultProfile]; !ok {
-		fmt.Fprintln(out, "[INFO] Missing variable PROFILE.default.ACTION_LOCK; setting it to false")
+		fmt.Fprintf(out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(defaultProfile))
 		cfg.Profiles[defaultProfile] = ProfileSettings{ActionLock: false}
 		changed = true
 	}
@@ -399,7 +436,7 @@ func addMissingJSONDefaults(data []byte, cfg *Config, out io.Writer) bool {
 			continue
 		}
 		if name != defaultProfile || raw.Profiles[name] != nil {
-			fmt.Fprintf(out, "[INFO] Missing variable PROFILE.%s.ACTION_LOCK; setting it to false\n", name)
+			fmt.Fprintf(out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(name))
 		}
 		settings.ActionLock = false
 		cfg.Profiles[name] = settings
@@ -421,56 +458,70 @@ func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, op
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		key, rawValue, ok := splitAssignment(line)
-		if !ok {
-			return Config{}, fmt.Errorf("parse %s:%d: expected VARIABLE=value", path, lineNo)
+		if err := parseConfEntry(line, path, lineNo, in, out, options, &cfg, seen); err != nil {
+			return Config{}, err
 		}
-		parts := strings.Split(key, ".")
-		if len(parts) < 3 || !strings.EqualFold(parts[0], "PROFILE") || !strings.EqualFold(parts[len(parts)-1], "ACTION_LOCK") {
-			return Config{}, fmt.Errorf("parse %s:%d: unknown configuration variable %q", path, lineNo, key)
-		}
-		profile := strings.TrimSpace(strings.Join(parts[1:len(parts)-1], "."))
-		if profile == "" || strings.ContainsAny(profile, "=\r\n") {
-			return Config{}, fmt.Errorf("parse %s:%d: invalid profile name %q", path, lineNo, profile)
-		}
-		canonical := "PROFILE." + profile + ".ACTION_LOCK"
-		if seen[canonical] {
-			return Config{}, fmt.Errorf("parse %s:%d: duplicate variable %s", path, lineNo, canonical)
-		}
-		seen[canonical] = true
-		value, err := unquoteValue(rawValue)
-		if err != nil {
-			value = rawValue
-			enabled, resolveErr := resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
-			if resolveErr != nil {
-				return Config{}, resolveErr
-			}
-			settings := cfg.Profiles[profile]
-			settings.ActionLock = enabled
-			cfg.Profiles[profile] = settings
-			continue
-		}
-		var enabled bool
-		switch strings.ToLower(value) {
-		case "true":
-			enabled = true
-		case "false":
-			enabled = false
-		default:
-			var resolveErr error
-			enabled, resolveErr = resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
-			if resolveErr != nil {
-				return Config{}, resolveErr
-			}
-		}
-		settings := cfg.Profiles[profile]
-		settings.ActionLock = enabled
-		cfg.Profiles[profile] = settings
 	}
 	if err := scanner.Err(); err != nil {
 		return Config{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+func parseConfEntry(line, path string, lineNo int, in io.Reader, out io.Writer, options ConfigLoadOptions, cfg *Config, seen map[string]bool) error {
+	key, rawValue, ok := splitAssignment(line)
+	if !ok {
+		return fmt.Errorf("parse %s:%d: expected VARIABLE=value", path, lineNo)
+	}
+	parts := strings.Split(key, ".")
+	if len(parts) < 3 || !strings.EqualFold(parts[0], "PROFILE") || !strings.EqualFold(parts[len(parts)-1], "ACTION_LOCK") {
+		return fmt.Errorf("parse %s:%d: unknown configuration variable %q", path, lineNo, key)
+	}
+	profile := strings.TrimSpace(strings.Join(parts[1:len(parts)-1], "."))
+	if profile == "" || strings.ContainsAny(profile, "=\r\n") {
+		return fmt.Errorf("parse %s:%d: invalid profile name %q", path, lineNo, profile)
+	}
+	canonical := profileActionLockKey(profile)
+	if seen[canonical] {
+		return fmt.Errorf("parse %s:%d: duplicate variable %s", path, lineNo, canonical)
+	}
+	seen[canonical] = true
+	value, err := unquoteValue(rawValue)
+	if err != nil {
+		value = rawValue
+		enabled, resolveErr := resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		setProfileActionLock(cfg, profile, enabled)
+		return nil
+	}
+	enabled, err := parseBooleanValue(value)
+	if err != nil {
+		enabled, err = resolveInvalidBool(canonical, value, path, lineNo, in, out, options)
+		if err != nil {
+			return err
+		}
+	}
+	setProfileActionLock(cfg, profile, enabled)
+	return nil
+}
+
+func parseBooleanValue(value string) (bool, error) {
+	switch strings.ToLower(value) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("invalid boolean value %q", value)
+	}
+}
+
+func setProfileActionLock(cfg *Config, profile string, enabled bool) {
+	settings := cfg.Profiles[profile]
+	settings.ActionLock = enabled
+	cfg.Profiles[profile] = settings
 }
 
 func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
@@ -481,53 +532,47 @@ func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, opti
 	if root == nil {
 		return Config{}, fmt.Errorf("parse config %s: top-level value must be an object", path)
 	}
-
-	cfg := Config{Profiles: make(map[string]ProfileSettings)}
-	profilesRaw, ok := root["profiles"]
 	profiles := make(map[string]json.RawMessage)
-	if ok && string(profilesRaw) != "null" {
-		if err := json.Unmarshal(profilesRaw, &profiles); err != nil || profiles == nil {
+	if raw, ok := root["profiles"]; ok && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &profiles); err != nil || profiles == nil {
 			return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path)
 		}
 	}
-
+	cfg := Config{Profiles: make(map[string]ProfileSettings)}
 	for name, rawSettings := range profiles {
-		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\r\n") {
-			return Config{}, fmt.Errorf("invalid profile name %q in %s", name, path)
+		settings, err := parseJSONProfile(name, rawSettings, path, in, out, options)
+		if err != nil {
+			return Config{}, err
 		}
-
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(rawSettings, &fields); err != nil || fields == nil {
-			return Config{}, fmt.Errorf("parse config %s: profile %q must be an object", path, name)
-		}
-
-		rawValue, exists := fields["action_lock"]
-		enabled := false
-		if exists {
-			switch strings.TrimSpace(string(rawValue)) {
-			case "true":
-				enabled = true
-			case "false":
-				enabled = false
-			default:
-				var resolveErr error
-				enabled, resolveErr = resolveInvalidBool(
-					"PROFILE."+name+".ACTION_LOCK",
-					strings.TrimSpace(string(rawValue)),
-					path,
-					0,
-					in,
-					out,
-					options,
-				)
-				if resolveErr != nil {
-					return Config{}, resolveErr
-				}
-			}
-		}
-		cfg.Profiles[name] = ProfileSettings{ActionLock: enabled}
+		cfg.Profiles[name] = settings
 	}
 	return cfg, nil
+}
+
+func parseJSONProfile(name string, rawSettings json.RawMessage, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (ProfileSettings, error) {
+	if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\r\n") {
+		return ProfileSettings{}, fmt.Errorf("invalid profile name %q in %s", name, path)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(rawSettings, &fields); err != nil || fields == nil {
+		return ProfileSettings{}, fmt.Errorf("parse config %s: profile %q must be an object", path, name)
+	}
+	rawValue, exists := fields["action_lock"]
+	if !exists {
+		return ProfileSettings{}, nil
+	}
+	switch strings.TrimSpace(string(rawValue)) {
+	case "true":
+		return ProfileSettings{ActionLock: true}, nil
+	case "false":
+		return ProfileSettings{ActionLock: false}, nil
+	default:
+		enabled, err := resolveInvalidBool(profileActionLockKey(name), strings.TrimSpace(string(rawValue)), path, 0, in, out, options)
+		if err != nil {
+			return ProfileSettings{}, err
+		}
+		return ProfileSettings{ActionLock: enabled}, nil
+	}
 }
 
 func resolveInvalidBool(variable, value, path string, line int, in io.Reader, out io.Writer, options ConfigLoadOptions) (bool, error) {
@@ -593,7 +638,7 @@ func unquoteValue(raw string) (string, error) {
 func renderConf(cfg Config, existing string) string {
 	values := make(map[string]string)
 	for name, settings := range cfg.Profiles {
-		values["PROFILE."+name+".ACTION_LOCK"] = strconv.FormatBool(settings.ActionLock)
+		values[profileActionLockKey(name)] = strconv.FormatBool(settings.ActionLock)
 	}
 	var output strings.Builder
 	seen := make(map[string]bool)
@@ -626,7 +671,7 @@ func renderConf(cfg Config, existing string) string {
 		seen[canonical] = true
 	}
 	for _, name := range sortedProfileNames(cfg.Profiles) {
-		key := "PROFILE." + name + ".ACTION_LOCK"
+		key := profileActionLockKey(name)
 		if seen[key] {
 			continue
 		}
@@ -639,6 +684,10 @@ func renderConf(cfg Config, existing string) string {
 	return output.String()
 }
 
+func profileActionLockKey(name string) string {
+	return profileConfigPrefix + name + actionLockSuffix
+}
+
 func isProfileActionLockKey(key string) bool {
 	parts := strings.Split(strings.TrimSpace(key), ".")
 	return len(parts) >= 3 && strings.EqualFold(parts[0], "PROFILE") && strings.EqualFold(parts[len(parts)-1], "ACTION_LOCK")
@@ -647,7 +696,7 @@ func isProfileActionLockKey(key string) bool {
 func canonicalConfKey(key string) string {
 	parts := strings.Split(strings.TrimSpace(key), ".")
 	if len(parts) >= 3 && strings.EqualFold(parts[0], "PROFILE") && strings.EqualFold(parts[len(parts)-1], "ACTION_LOCK") {
-		return "PROFILE." + strings.TrimSpace(strings.Join(parts[1:len(parts)-1], ".")) + ".ACTION_LOCK"
+		return profileActionLockKey(strings.TrimSpace(strings.Join(parts[1:len(parts)-1], ".")))
 	}
 	return key
 }

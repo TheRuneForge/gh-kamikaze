@@ -113,25 +113,33 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chdir(oldWD)
-	oldPath := os.Getenv("PATH")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+oldPath)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logPath := filepath.Join(t.TempDir(), "gh.log")
 	t.Setenv("GH_LOG", logPath)
+	prepareRunFixtureChanges(t, repo)
 
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	if err := a.Run(context.Background(), Options{Yes: true, Remote: "origin"}); err != nil {
+		t.Fatalf("Run() error: %v\n%s", err, output.String())
+	}
+	assertRunCommit(t, repo)
+	assertRunRemoteBranch(t, remote)
+	assertRunPullRequest(t, logPath, output.String())
+}
+
+func prepareRunFixtureChanges(t *testing.T, repo string) {
+	t.Helper()
 	writeFile(t, filepath.Join(repo, "tracked.txt"), "base\nchanged\n")
 	writeFile(t, filepath.Join(repo, "untracked.txt"), "new file\n")
 	if _, err := runGit(repo, "add", "tracked.txt"); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(repo, "tracked.txt"), "base\nchanged again\n")
+}
 
-	var output strings.Builder
-	a := &App{In: strings.NewReader(""), Out: &output}
-	err = a.Run(context.Background(), Options{Yes: true, Remote: "origin"})
-	if err != nil {
-		t.Fatalf("Run() error: %v\n%s", err, output.String())
-	}
-
+func assertRunCommit(t *testing.T, repo string) {
+	t.Helper()
 	branch, err := runGit(repo, "branch", "--show-current")
 	if err != nil {
 		t.Fatal(err)
@@ -149,16 +157,22 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	if _, err := runGit(repo, "show", "HEAD:untracked.txt"); err != nil {
 		t.Fatalf("untracked file was not committed: %v", err)
 	}
-	remoteBranchCmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/update-tracked-txt-and-untracked-txt")
-	remoteBranchBytes, err := remoteBranchCmd.CombinedOutput()
-	remoteBranch := string(remoteBranchBytes)
+}
+
+func assertRunRemoteBranch(t *testing.T, remote string) {
+	t.Helper()
+	cmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/update-tracked-txt-and-untracked-txt")
+	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("inspect bare remote branches: %v\n%s", err, remoteBranch)
+		t.Fatalf("inspect bare remote branches: %v\n%s", err, output)
 	}
-	if strings.TrimSpace(remoteBranch) == "" {
+	if strings.TrimSpace(string(output)) == "" {
 		t.Fatal("new branch was not pushed")
 	}
+}
 
+func assertRunPullRequest(t *testing.T, logPath, output string) {
+	t.Helper()
 	calls, err := os.ReadFile(logPath)
 	if err != nil {
 		t.Fatal(err)
@@ -170,8 +184,8 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	if !strings.Contains(gotCalls, "--squash --auto --delete-branch") {
 		t.Fatalf("squash auto-merge was not requested: %s", gotCalls)
 	}
-	if !strings.Contains(output.String(), "https://github.com/acme/demo/pull/42") {
-		t.Fatalf("PR URL missing from output: %s", output.String())
+	if !strings.Contains(output, "https://github.com/acme/demo/pull/42") {
+		t.Fatalf("PR URL missing from output: %s", output)
 	}
 }
 
