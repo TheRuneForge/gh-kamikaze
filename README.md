@@ -27,7 +27,7 @@ By default it:
 9. Creates a PR using `gh pr create --fill-verbose`, so the title and description are populated from the commit subject and body.
 10. Enables GitHub-native squash auto-merge using `gh pr merge --squash --auto`.
 
-GitHub still enforces the repository's required reviews, status checks, rulesets, and merge queue. Enabling auto-merge does **not** bypass them. The repository must permit auto-merge and squash merging; if it does not, the PR is still created and the extension reports the auto-merge failure.
+GitHub still enforces the repository's required reviews, status checks, and rulesets. This repository does not use a merge queue. Enabling auto-merge does **not** bypass them. The repository must permit auto-merge and squash merging; if it does not, the PR is still created and the extension reports the auto-merge failure.
 
 ## Requirements
 
@@ -62,11 +62,88 @@ gh extension install .
 
 The local build creates the root executable that GitHub CLI expects for a locally installed precompiled extension. The binary is ignored by Git.
 
+## Profiles and optional maintenance
+
+Actions Lock is **not** part of the default workflow. Enable it explicitly with either spelling:
+
+```sh
+gh kamikaze --action-lock
+gh kamikaze -al
+```
+
+This runs `gh actions-importer update` followed by `gh actions-lock`. The importer update runs once per invocation (once for `--all`); Actions Lock runs in each selected repository. The Actions Lock extension creates or updates the lockfile only when needed.
+
+Initialize both configuration layers with all current defaults in the standard per-user configuration directory (~/.config/gh/extensions/gh-kamikaze/). The command creates parent directories and never overwrites existing files:
+
+```sh
+gh kamikaze config init
+```
+
+The command creates two files beside each other:
+
+- `gh-kamikaze.conf`: human-editable variables with comments.
+- `config.json`: normalized JSON read by the extension.
+
+Actions Lock defaults to disabled. You can add named profiles in either file.
+
+Profiles can be defined in either configuration layer. The editable `gh-kamikaze.conf` uses one variable per line. Each profile's Actions Lock setting is represented by a dotted variable path:
+
+```ini
+# Enable Actions Lock for this profile.
+PROFILE.workflow-security.ACTION_LOCK=true
+
+# Keep Actions Lock disabled for routine maintenance.
+PROFILE.routine.ACTION_LOCK=false
+```
+
+The same settings in `config.json` are represented as JSON:
+
+```json
+{
+  "profiles": {
+    "workflow-security": {
+      "action_lock": true
+    },
+    "routine": {
+      "action_lock": false
+    }
+  }
+}
+```
+
+Whitespace around `=` is optional. Values may be unquoted, single-quoted, or double-quoted. Full-line and trailing `#` comments are supported. When both files differ, the extension asks whether to use `.conf`, use JSON, or cancel. It never silently chooses a source. Missing defaults are added and reported; invalid values cause an error rather than being silently replaced. In interactive mode, an invalid boolean value offers `true`, `false (default)`, or cancel. Existing comments are preserved when the files are updated.
+
+Prompts are also automatically disabled when standard input is not a terminal, so redirected/scripted runs never wait for configuration input. Use `--no-interactive` to enforce this explicitly while retaining normal output; a decision that cannot be made safely returns an error. Use `--quiet` (or `--silent`) to disable prompts and informational output while keeping errors on stderr. Add `--use-default` to recover from missing, invalid, or conflicting configuration values using their defaults. Structural errors such as malformed JSON and file I/O failures remain fatal. `--use-default` does not approve the Git/PR operation; use `--yes` separately when that operation should run unattended.
+
+Use them by name:
+
+```sh
+gh kamikaze --profile workflow-security
+gh kamikaze --profile routine
+gh kamikaze --profile workflow-security --no-action-lock
+gh kamikaze --profile routine --action-lock
+```
+
+The built-in `default` profile adds no optional steps. Choose any profile names you want. Configuration is stored in the standard per-user directory (`~/.config/gh/extensions/gh-kamikaze/`). Configuration is optional; without either file, built-in defaults are used.
+
+Precedence is: built-in defaults, then the selected config profile, then explicit CLI switches. CLI switches always win. `--no-action-lock` disables a profile's Actions Lock setting; `--action-lock` (or `-al`) enables it.
+
+Use `--all` to process local repositories sequentially beneath `~/github`. The discovery root is fixed to this directory so repository discovery cannot be redirected to an arbitrary filesystem path. Repositories with no changes are skipped; failures are reported while the remaining repositories continue. One-off file operations such as removing selected workflow files or copying a repository-specific `stale.yml` remain ordinary working-tree changes and are not built into profiles.
+
 ## Flags
 
 | Flag | Default | Description |
 |---|---|---|
-| `--dry-run` | `false` | Show the planned branch, commit, and PR operation. Does not stage, switch branches, commit, or push. |
+| `config init` | — | Create both `gh-kamikaze.conf` and `config.json` in the standard per-user configuration directory; refuses to overwrite. |
+| `--profile` | `default` | Select the built-in default or a user-defined profile. |
+| `--action-lock`, `-al` | `false` | Run `gh actions-importer update` and then `gh actions-lock`. |
+| `--no-action-lock` | `false` | Disable Actions Lock, overriding the selected profile. |
+| `--no-interactive` | `false` | Disable prompts; fail if a decision is required. |
+| `--quiet`, `--silent` | `false` | Disable prompts and informational output; errors remain visible. |
+| `--use-default` | `false` | Use defaults for missing, invalid, or conflicting configuration values. |
+| `--all` | `false` | Process local repositories sequentially beneath `~/github`. |
+| `--auto` | `false` | Alias for `--yes`; skip confirmation prompts. |
+| `--dry-run` | `false` | Show the planned operation without changing the repository. |
 | `--yes` | `false` | Skip the interactive confirmation. Useful for deliberate automation. |
 | `--message` | generated locally | Supply the full commit message and bypass generation. |
 | `--ai` | `false` | Opt in to Claude Code CLI for commit-message generation. Requires `claude` on `PATH`. |
@@ -85,7 +162,19 @@ Examples:
 gh kamikaze --dry-run
 
 # Run without an interactive confirmation
-gh kamikaze --yes
+gh kamikaze --auto
+
+# Script mode: no prompts; fail if configuration needs a decision
+gh kamikaze --no-interactive --yes
+
+# Quiet script mode with recoverable config errors falling back to defaults
+gh kamikaze --quiet --use-default --yes
+
+# Run Actions Lock explicitly
+gh kamikaze -al --dry-run
+
+# Use a custom profile and override its setting for this run
+gh kamikaze --profile workflow-security --no-action-lock
 
 # Opt in to Claude Code for a more descriptive generated message
 gh kamikaze --ai
@@ -165,111 +254,33 @@ MIT. See [LICENSE](LICENSE).
 ## Sponsors & open-source support
 
 <p align="center">
-  <a href="https://coderabbit.link/er-kam">
+  <a href="https://www.coderabbit.ai/oss">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/company-dark.svg">
-      <img src="docs/assets/sponsors/company-light.svg" width="800" alt="Company sponsor: CodeRabbit">
+      <source media="(prefers-color-scheme: dark)" srcset="https://www.coderabbit.ai/content/assets/white-typemark.svg">
+      <img src="https://www.coderabbit.ai/content/assets/orange-typemark.svg" width="280" alt="CodeRabbit">
     </picture>
   </a>
 </p>
 
-<p align="center">
-  <a href="https://deepsource.com/pricing/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/deepsource-dark.svg">
-      <img src="docs/assets/sponsors/deepsource-light.svg" width="800" alt="Open-source support: DeepSource">
-    </picture>
-  </a>
-</p>
+<p align="center"><strong>CodeRabbit · Open-source code review support</strong><br>
+AI-powered pull-request reviews through CodeRabbit's open-source program for eligible public repositories.</p>
 
-<p align="center">
-  <a href="https://developers.openai.com/community/codex-for-oss">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/openai-dark.svg">
-      <img src="docs/assets/sponsors/openai-light.svg" width="800" alt="Open-source support: OpenAI / Codex">
-    </picture>
-  </a>
-</p>
+> **Transparency:** Product access, free plans and eligibility for open-source programs are not the same as direct financial sponsorship. This section does not imply a cash contribution or endorsement unless explicitly stated.
 
-<p align="center">
-  <a href="https://claude.com/contact-sales/claude-for-oss">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/anthropic-dark.svg">
-      <img src="docs/assets/sponsors/anthropic-light.svg" width="800" alt="Open-source support: Anthropic / Claude">
-    </picture>
-  </a>
-</p>
+### Tools & services
 
-<p align="center">
-  <a href="https://semgrep.dev/pricing/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/semgrep-dark.svg">
-      <img src="docs/assets/sponsors/semgrep-light.svg" width="800" alt="Open-source support: Semgrep">
-    </picture>
-  </a>
-</p>
+| Area | Provider | Support or offering |
+| --- | --- | --- |
+| Code review & AI | [DeepSource](https://deepsource.com/pricing/) | Open-source plan for public repositories; AI Review and Autofix are usage-priced. |
+| Code review & AI | [OpenAI / Codex](https://developers.openai.com/community/codex-for-oss) | Codex for Open Source accepts maintainer applications; benefits depend on selection. |
+| Code review & AI | [Anthropic / Claude](https://claude.com/contact-sales/claude-for-oss) | Claude for Open Source offers benefits to selected eligible maintainers. |
+| Security & quality | [Semgrep](https://semgrep.dev/pricing/) | Free Edition for code and supply-chain scanning; plan limits apply. |
+| Security & quality | [Socket](https://socket.dev/use-case/open-source-security) | Open-source dependency risk analysis, with an optional local firewall product. |
+| Security & quality | [SonarSource](https://www.sonarsource.com/open-source/) | SonarQube Cloud open-source offering for eligible projects. |
+| Security & quality | [Mend / Renovate](https://github.com/apps/renovate) | Free Renovate GitHub app for public and private repositories; can also be self-hosted. |
+| Infrastructure | [Cloudflare](https://www.cloudflare.com/lp/project-alexandria/) | Project Alexandria credits for qualifying projects; Workers Builds also has a free-plan allowance. |
+| Infrastructure | [Docker](https://www.docker.com/community/open-source/-application/) | Sponsored Open Source program for eligible projects; approval is required. |
+| Infrastructure & collaboration | [GitHub](https://github.com/) | Hosts the repositories and collaboration tools. GitHub Sponsors is a funding platform, not a sponsorship from GitHub. |
+| Collaboration | [Slack](https://slack.com/pricing) | Free plan for team collaboration; a general free tier, not a dedicated open-source sponsorship. |
 
-<p align="center">
-  <a href="https://socket.dev/use-case/open-source-security">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/socket-dark.svg">
-      <img src="docs/assets/sponsors/socket-light.svg" width="800" alt="Open-source support: Socket">
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://www.sonarsource.com/open-source/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/sonarsource-dark.svg">
-      <img src="docs/assets/sponsors/sonarsource-light.svg" width="800" alt="Open-source support: SonarSource">
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/apps/renovate">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/renovate-dark.svg">
-      <img src="docs/assets/sponsors/renovate-light.svg" width="800" alt="Open-source support: Renovate">
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://www.cloudflare.com/lp/project-alexandria/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/cloudflare-dark.svg">
-      <img src="docs/assets/sponsors/cloudflare-light.svg" width="800" alt="Open-source support: Cloudflare">
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://www.docker.com/community/open-source/-application/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/docker-dark.svg">
-      <img src="docs/assets/sponsors/docker-light.svg" width="800" alt="Open-source support: Docker">
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/github-dark.svg">
-      <img src="docs/assets/sponsors/github-light.svg" width="800" alt="Open-source support: GitHub">
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://slack.com/pricing">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/slack-dark.svg">
-      <img src="docs/assets/sponsors/slack-light.svg" width="800" alt="Open-source support: Slack">
-    </picture>
-  </a>
-</p>
-
-<p align="center"><sub>Free plans and open-source program access are not direct financial sponsorship or endorsement.</sub></p>
+The tools and offers above are organization-wide acknowledgements; availability, eligibility and limits vary by provider and may change. Not every product is necessarily enabled in every repository.

@@ -9,9 +9,102 @@ import (
 	"testing"
 )
 
+func TestVerifyMaintenanceSnapshotAllowsOnlyWorkflowDependencyUpdates(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	lockfile := filepath.Join(repo, ".github", "workflows", "actions.lock")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v1\n")
+	writeFile(t, lockfile, "version: v0.0.3\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(repo, "commit", "-m", "test: create reviewed workflow snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	reviewedTree, err := runGit(repo, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n")
+	writeFile(t, lockfile, "version: v0.0.3\ndependencies: {}\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	maintenanceTree, err := runGit(repo, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err != nil {
+		t.Fatalf("dependency-only maintenance changes should be accepted: %v", err)
+	}
+}
+
+func TestVerifyMaintenanceSnapshotRejectsUnrelatedConcurrentWorkflowEdits(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v1\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(repo, "commit", "-m", "test: create reviewed workflow snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	reviewedTree, err := runGit(repo, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, workflow, "name: Changed concurrently\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	maintenanceTree, err := runGit(repo, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {
+		t.Fatal("unrelated workflow edits should be rejected")
+	}
+}
+
+func TestVerifyMaintenanceSnapshotRejectsUnrelatedFiles(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	writeFile(t, filepath.Join(repo, "README.md"), "reviewed\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(repo, "commit", "-m", "test: create reviewed snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	reviewedTree, err := runGit(repo, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "README.md"), "changed concurrently\n")
+	if _, err := runGit(repo, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	maintenanceTree, err := runGit(repo, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {
+		t.Fatal("unrelated file changes should be rejected")
+	}
+}
+
 func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	repo, remote, bin := setupFixture(t)
-	if err := os.Remove(filepath.Join(bin, "claude")); err != nil { t.Fatal(err) }
+	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -20,25 +113,33 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chdir(oldWD)
-	oldPath := os.Getenv("PATH")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+oldPath)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logPath := filepath.Join(t.TempDir(), "gh.log")
 	t.Setenv("GH_LOG", logPath)
+	prepareRunFixtureChanges(t, repo)
 
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	if err := a.Run(context.Background(), Options{Yes: true, Remote: "origin"}); err != nil {
+		t.Fatalf("Run() error: %v\n%s", err, output.String())
+	}
+	assertRunCommit(t, repo)
+	assertRunRemoteBranch(t, remote)
+	assertRunPullRequest(t, logPath, output.String())
+}
+
+func prepareRunFixtureChanges(t *testing.T, repo string) {
+	t.Helper()
 	writeFile(t, filepath.Join(repo, "tracked.txt"), "base\nchanged\n")
 	writeFile(t, filepath.Join(repo, "untracked.txt"), "new file\n")
 	if _, err := runGit(repo, "add", "tracked.txt"); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(repo, "tracked.txt"), "base\nchanged again\n")
+}
 
-	var output strings.Builder
-	a := &App{In: strings.NewReader(""), Out: &output}
-	err = a.Run(context.Background(), Options{Yes: true, Remote: "origin"})
-	if err != nil {
-		t.Fatalf("Run() error: %v\n%s", err, output.String())
-	}
-
+func assertRunCommit(t *testing.T, repo string) {
+	t.Helper()
 	branch, err := runGit(repo, "branch", "--show-current")
 	if err != nil {
 		t.Fatal(err)
@@ -56,16 +157,22 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	if _, err := runGit(repo, "show", "HEAD:untracked.txt"); err != nil {
 		t.Fatalf("untracked file was not committed: %v", err)
 	}
-	remoteBranchCmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/update-tracked-txt-and-untracked-txt")
-	remoteBranchBytes, err := remoteBranchCmd.CombinedOutput()
-	remoteBranch := string(remoteBranchBytes)
+}
+
+func assertRunRemoteBranch(t *testing.T, remote string) {
+	t.Helper()
+	cmd := exec.Command("git", "--git-dir", remote, "branch", "--list", "kamikaze/update-tracked-txt-and-untracked-txt")
+	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("inspect bare remote branches: %v\n%s", err, remoteBranch)
+		t.Fatalf("inspect bare remote branches: %v\n%s", err, output)
 	}
-	if strings.TrimSpace(remoteBranch) == "" {
+	if strings.TrimSpace(string(output)) == "" {
 		t.Fatal("new branch was not pushed")
 	}
+}
 
+func assertRunPullRequest(t *testing.T, logPath, output string) {
+	t.Helper()
 	calls, err := os.ReadFile(logPath)
 	if err != nil {
 		t.Fatal(err)
@@ -77,8 +184,8 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	if !strings.Contains(gotCalls, "--squash --auto --delete-branch") {
 		t.Fatalf("squash auto-merge was not requested: %s", gotCalls)
 	}
-	if !strings.Contains(output.String(), "https://github.com/acme/demo/pull/42") {
-		t.Fatalf("PR URL missing from output: %s", output.String())
+	if !strings.Contains(output, "https://github.com/acme/demo/pull/42") {
+		t.Fatalf("PR URL missing from output: %s", output)
 	}
 }
 
@@ -275,7 +382,6 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
-
 
 func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
 	repo, _, bin := setupFixture(t)
