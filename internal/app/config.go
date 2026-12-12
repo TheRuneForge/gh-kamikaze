@@ -173,6 +173,23 @@ func loadConfigWithIO(path string, in io.Reader, out io.Writer) (Config, error) 
 }
 
 func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	options, out = normalizeConfigLoadOptions(in, out, options)
+	path, confPath, err := resolveConfigPaths(path)
+	if err != nil {
+		return Config{}, err
+	}
+	files, err := readConfigSources(path, confPath)
+	if err != nil {
+		return Config{}, err
+	}
+	if !files.jsonExists && !files.confExists {
+		return defaultConfig(), nil
+	}
+	load := configLoadContext{path: path, confPath: confPath, reader: bufio.NewReader(in), out: out, options: options}
+	return parseAndReconcileConfig(files, load)
+}
+
+func normalizeConfigLoadOptions(in io.Reader, out io.Writer, options ConfigLoadOptions) (ConfigLoadOptions, io.Writer) {
 	if inputFile, ok := in.(*os.File); ok && !isTerminal(inputFile) {
 		options.NoInteractive = true
 	}
@@ -180,40 +197,46 @@ func loadConfigWithIOOptions(path string, in io.Reader, out io.Writer, options C
 		options.NoInteractive = true
 		out = io.Discard
 	}
+	return options, out
+}
+
+func resolveConfigPaths(path string) (string, string, error) {
 	if strings.TrimSpace(path) == "" {
 		var err error
 		path, err = DefaultConfigPath()
 		if err != nil {
-			return Config{}, err
+			return "", "", err
 		}
 	}
 	path = filepath.Clean(path)
-	confPath := defaultConfPath(path)
+	return path, defaultConfPath(path), nil
+}
+
+func readConfigSources(path, confPath string) (configFileData, error) {
 	jsonData, confData, jsonExists, confExists, err := readConfigFiles(path, confPath)
 	if err != nil {
-		return Config{}, err
+		return configFileData{}, err
 	}
-	if !jsonExists && !confExists {
-		return defaultConfig(), nil
-	}
-	files := configFileData{
+	return configFileData{
 		jsonData: jsonData, confData: confData,
 		jsonExists: jsonExists, confExists: confExists,
 		jsonRepaired: jsonExists && hasInvalidJSONBool(jsonData),
 		confRepaired: confExists && hasInvalidConfBool(string(confData)),
-	}
-	loadContext := configLoadContext{path: path, confPath: confPath, reader: bufio.NewReader(in), out: out, options: options}
-	jsonCfg, confCfg, err := parseConfigFiles(files, loadContext)
+	}, nil
+}
+
+func parseAndReconcileConfig(files configFileData, load configLoadContext) (Config, error) {
+	jsonCfg, confCfg, err := parseConfigFiles(files, load)
 	if err != nil {
 		return Config{}, err
 	}
-	if jsonExists && !confExists {
-		return loadJSONOnly(path, confPath, jsonData, &jsonCfg, out, options)
+	if files.jsonExists && !files.confExists {
+		return loadJSONOnly(load.path, load.confPath, files.jsonData, &jsonCfg, load.out, load.options)
 	}
-	if confExists && !jsonExists {
-		return loadConfOnly(path, confPath, confData, &confCfg, out, options)
+	if files.confExists && !files.jsonExists {
+		return loadConfOnly(load.path, load.confPath, files.confData, &confCfg, load.out, load.options)
 	}
-	return reconcileConfigFiles(files, jsonCfg, confCfg, loadContext)
+	return reconcileConfigFiles(files, jsonCfg, confCfg, load)
 }
 
 func readConfigFiles(path, confPath string) ([]byte, []byte, bool, bool, error) {
@@ -467,23 +490,31 @@ func parseConf(contents, path string) (Config, error) {
 }
 
 func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	load := configLoadContext{path: path, reader: bufio.NewReader(in), out: out, options: options}
+	return parseConfEntries(contents, load)
+}
+
+func parseConfEntries(contents string, load configLoadContext) (Config, error) {
 	cfg := Config{Profiles: make(map[string]ProfileSettings)}
 	seen := make(map[string]bool)
-	load := configLoadContext{path: path, reader: bufio.NewReader(in), out: out, options: options}
 	scanner := bufio.NewScanner(strings.NewReader(contents))
 	for lineNo := 1; scanner.Scan(); lineNo++ {
 		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		if isIgnorableConfLine(line) {
 			continue
 		}
-		if err := parseConfEntry(line, path, lineNo, load, &cfg, seen); err != nil {
+		if err := parseConfEntry(line, load.path, lineNo, load, &cfg, seen); err != nil {
 			return Config{}, err
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return Config{}, fmt.Errorf("read %s: %w", path, err)
+		return Config{}, fmt.Errorf("read %s: %w", load.path, err)
 	}
 	return cfg, nil
+}
+
+func isIgnorableConfLine(line string) bool {
+	return line == "" || strings.HasPrefix(line, "#")
 }
 
 func parseConfEntry(line, path string, lineNo int, load configLoadContext, cfg *Config, seen map[string]bool) error {
@@ -543,19 +574,31 @@ func setProfileActionLock(cfg *Config, profile string, enabled bool) {
 }
 
 func parseJSONConfig(data []byte, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
+	profiles, err := decodeJSONProfiles(data, path)
+	if err != nil {
+		return Config{}, err
+	}
+	return parseJSONProfiles(profiles, path, in, out, options)
+}
+
+func decodeJSONProfiles(data []byte, path string) (map[string]json.RawMessage, error) {
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(data, &root); err != nil {
-		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+		return nil, fmt.Errorf("parse config %s: %w", path, err)
 	}
 	if root == nil {
-		return Config{}, fmt.Errorf("parse config %s: top-level value must be an object", path)
+		return nil, fmt.Errorf("parse config %s: top-level value must be an object", path)
 	}
 	profiles := make(map[string]json.RawMessage)
 	if raw, ok := root["profiles"]; ok && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &profiles); err != nil || profiles == nil {
-			return Config{}, fmt.Errorf("parse config %s: profiles must be an object", path)
+			return nil, fmt.Errorf("parse config %s: profiles must be an object", path)
 		}
 	}
+	return profiles, nil
+}
+
+func parseJSONProfiles(profiles map[string]json.RawMessage, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	cfg := Config{Profiles: make(map[string]ProfileSettings)}
 	for name, rawSettings := range profiles {
 		settings, err := parseJSONProfile(name, rawSettings, path, in, out, options)

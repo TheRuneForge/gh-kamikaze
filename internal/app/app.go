@@ -661,13 +661,9 @@ func plainYAMLScalarEnd(line string, start int) int {
 // clones repositories and continues after per-repository failures so independent
 // work can complete. The discovery root is intentionally fixed.
 func (a *App) RunAll(ctx context.Context, opts Options) error {
-	home, err := currentUserHomeDir()
+	root, err := localRepositoryRoot()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
-	}
-	root, err := filepath.Abs(filepath.Join(home, "github"))
-	if err != nil {
-		return fmt.Errorf("resolve repository root: %w", err)
+		return err
 	}
 	repositories, err := discoverRepositories(root)
 	if err != nil {
@@ -676,13 +672,34 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 	if len(repositories) == 0 {
 		return fmt.Errorf("no local Git repositories found beneath %s", root)
 	}
-	if opts.ActionLock && !opts.DryRun {
-		if err := prepareBatchActionLock(ctx, repositories[0], a.Out); err != nil {
-			return err
-		}
-		opts.skipImporterUpdate = true
+	opts, err = a.prepareBatchOptions(ctx, opts, repositories[0])
+	if err != nil {
+		return err
 	}
 	return a.runRepositories(ctx, opts, repositories)
+}
+
+func localRepositoryRoot() (string, error) {
+	home, err := currentUserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	root, err := filepath.Abs(filepath.Join(home, "github"))
+	if err != nil {
+		return "", fmt.Errorf("resolve repository root: %w", err)
+	}
+	return root, nil
+}
+
+func (a *App) prepareBatchOptions(ctx context.Context, opts Options, firstRepository string) (Options, error) {
+	if !opts.ActionLock || opts.DryRun {
+		return opts, nil
+	}
+	if err := prepareBatchActionLock(ctx, firstRepository, a.Out); err != nil {
+		return opts, err
+	}
+	opts.skipImporterUpdate = true
+	return opts, nil
 }
 
 func discoverRepositories(root string) ([]string, error) {
