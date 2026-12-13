@@ -146,22 +146,9 @@ func validateRunSetup(ctx context.Context, cwd string, opts Options) (runPlan, e
 	if remote == "" {
 		remote = "origin"
 	}
-	runActionsLock := opts.ActionLock
-	if runActionsLock {
-		hasInputs, err := hasActionsLockInputs(root)
-		if err != nil {
-			return runPlan{}, fmt.Errorf("inspect Actions Lock inputs: %w", err)
-		}
-		runActionsLock = hasInputs
-	}
-	if !runActionsLock {
-		status, err := gitOutput(ctx, root, nil, "status", "--porcelain", "--untracked-files=all")
-		if err != nil {
-			return runPlan{}, fmt.Errorf("check working tree changes: %w", err)
-		}
-		if strings.TrimSpace(status) == "" {
-			return runPlan{}, ErrNoChanges
-		}
+	runActionsLock, err := validateRunChanges(ctx, root, opts.ActionLock)
+	if err != nil {
+		return runPlan{}, err
 	}
 	base, ahead, err := resolveRunBase(ctx, root, remote, branch, opts.Base)
 	if err != nil {
@@ -257,14 +244,38 @@ func validateTrackingBase(ctx context.Context, root, remote, base, branchNow str
 	return ahead, nil
 }
 
+func validateRunChanges(ctx context.Context, root string, actionLockRequested bool) (bool, error) {
+	runActionsLock := actionLockRequested
+	if runActionsLock {
+		hasInputs, err := hasActionsLockInputs(root)
+		if err != nil {
+			return false, fmt.Errorf("inspect Actions Lock inputs: %w", err)
+		}
+		runActionsLock = hasInputs
+	}
+	if runActionsLock {
+		return true, nil
+	}
+	status, err := gitOutput(ctx, root, nil, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return false, fmt.Errorf("check working tree changes: %w", err)
+	}
+	if strings.TrimSpace(status) == "" {
+		return false, ErrNoChanges
+	}
+	return false, nil
+}
+
+const githubDirectoryName = ".github"
+
 func hasActionsLockInputs(root string) (bool, error) {
-	lockfile := filepath.Join(root, ".github", "workflows", "actions.lock")
+	lockfile := filepath.Join(root, githubDirectoryName, "workflows", "actions.lock")
 	if _, err := os.Stat(lockfile); err == nil {
 		return true, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	workflowDir := filepath.Join(root, ".github", "workflows")
+	workflowDir := filepath.Join(root, githubDirectoryName, "workflows")
 	found := false
 	err := filepath.WalkDir(workflowDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -734,32 +745,57 @@ func yamlMappingValue(node *yaml.Node, key string) *yaml.Node {
 }
 
 func workflowUseReplacementForNode(lines []string, node *yaml.Node) (workflowUseReplacement, bool) {
-	if node == nil || node.Kind != yaml.ScalarNode || !strings.Contains(node.Value, "@") || node.Line < 1 || node.Line > len(lines) {
+	lineIndex, line, start, end, ok := workflowUseNodeBounds(lines, node)
+	if !ok {
 		return workflowUseReplacement{}, false
+	}
+	value, quote := unquoteWorkflowScalar(line[start:end])
+	normalized, ok := normalizeWorkflowActionReference(value)
+	if !ok {
+		return workflowUseReplacement{}, false
+	}
+	return workflowUseReplacement{
+		lineIndex: lineIndex,
+		start:     start,
+		end:       end,
+		value:     quoteWorkflowScalar(normalized, quote),
+	}, true
+}
+
+func workflowUseNodeBounds(lines []string, node *yaml.Node) (int, string, int, int, bool) {
+	if node == nil || node.Kind != yaml.ScalarNode || !strings.Contains(node.Value, "@") || node.Line < 1 || node.Line > len(lines) {
+		return 0, "", 0, 0, false
 	}
 	lineIndex := node.Line - 1
 	line := lines[lineIndex]
 	start := node.Column - 1
 	end := yamlScalarEnd(line, start)
 	if start < 0 || end <= start || end > len(line) {
-		return workflowUseReplacement{}, false
+		return 0, "", 0, 0, false
 	}
-	raw := line[start:end]
-	value := raw
-	quote := byte(0)
+	return lineIndex, line, start, end, true
+}
+
+func unquoteWorkflowScalar(raw string) (string, byte) {
 	if len(raw) >= 2 && (raw[0] == '"' || raw[0] == '\'') && raw[len(raw)-1] == raw[0] {
-		quote = raw[0]
-		value = raw[1 : len(raw)-1]
+		return raw[1 : len(raw)-1], raw[0]
 	}
+	return raw, 0
+}
+
+func normalizeWorkflowActionReference(value string) (string, bool) {
 	at := strings.LastIndex(value, "@")
 	if at < 0 {
-		return workflowUseReplacement{}, false
+		return "", false
 	}
-	normalized := value[:at+1] + "<ACTION_VERSION>"
-	if quote != 0 {
-		normalized = string(quote) + normalized + string(quote)
+	return value[:at+1] + "<ACTION_VERSION>", true
+}
+
+func quoteWorkflowScalar(value string, quote byte) string {
+	if quote == 0 {
+		return value
 	}
-	return workflowUseReplacement{lineIndex: lineIndex, start: start, end: end, value: normalized}, true
+	return string(quote) + value + string(quote)
 }
 
 func yamlScalarEnd(line string, start int) int {
