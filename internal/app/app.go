@@ -420,7 +420,10 @@ func yamlChildrenContainLocalActionReference(children []*yaml.Node, root string)
 	return false
 }
 
-const githubDirectoryName = ".github"
+const (
+	githubDirectoryName      = ".github"
+	githubWorkflowsDirectory = ".github/workflows"
+)
 
 func hasActionsLockInputs(root string) (bool, error) {
 	lockfile := filepath.Join(root, githubDirectoryName, "workflows", "actions.lock")
@@ -707,10 +710,10 @@ func verifyStagedLockfile(ctx context.Context, plan runPlan, lockfile, stagedLoc
 }
 
 func verifyWorkflowFilesUnchanged(ctx context.Context, plan runPlan) error {
-	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitQuietFlag, "--", ".github/workflows"); err != nil {
+	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitQuietFlag, "--", githubWorkflowsDirectory); err != nil {
 		return errors.New("workflow files changed during Actions Lock verification; no commit was made and the branch was preserved")
 	}
-	untrackedWorkflows, err := gitOutput(ctx, plan.root, plan.indexEnv, gitLsFilesCommand, "--others", "--exclude-standard", "--", ".github/workflows")
+	untrackedWorkflows, err := gitOutput(ctx, plan.root, plan.indexEnv, gitLsFilesCommand, "--others", "--exclude-standard", "--", githubWorkflowsDirectory)
 	if err != nil {
 		return fmt.Errorf("check untracked workflow files after verification: %w", err)
 	}
@@ -919,7 +922,7 @@ func verifyMaintenancePath(ctx context.Context, root, reviewedTree, maintenanceT
 
 func restoreWorkflowUseComments(ctx context.Context, root, reviewedTree string) error {
 	reviewedTree = strings.TrimSpace(reviewedTree)
-	paths, err := gitOutput(ctx, root, nil, "ls-tree", "-r", "--name-only", "-z", reviewedTree, "--", ".github/workflows")
+	paths, err := gitOutput(ctx, root, nil, "ls-tree", "-r", "--name-only", "-z", reviewedTree, "--", githubWorkflowsDirectory)
 	if err != nil {
 		return fmt.Errorf("list workflow files: %w", err)
 	}
