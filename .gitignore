@@ -3,3 +3,6 @@
 /dist/
 *.test
 coverage.out
+site/
+.venv-docs/
+.cache/
