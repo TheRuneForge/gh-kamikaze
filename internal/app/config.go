@@ -122,21 +122,25 @@ func initConfigAt(path string) (string, error) {
 	}
 	confData := []byte(renderConf(cfg, ""))
 	confPath := defaultConfPath(path)
-	if _, err := os.Stat(path); err == nil {
-		return "", fmt.Errorf("configuration already exists at %s; it was not changed", path)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("check config %s: %w", path, err)
-	}
-	if _, err := os.Stat(confPath); err == nil {
-		return "", fmt.Errorf("configuration already exists at %s; it was not changed", confPath)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("check config %s: %w", confPath, err)
-	}
-	if err := writeExclusive(path, jsonData); err != nil {
-		return "", err
-	}
-	if err := writeExclusive(confPath, confData); err != nil {
-		_ = os.Remove(path)
+	err = withConfigWriteLock(path, func() error {
+		if err := requireConfigPathAbsent(path); err != nil {
+			return err
+		}
+		if err := requireConfigPathAbsent(confPath); err != nil {
+			return err
+		}
+		if err := writeExclusive(path, jsonData); err != nil {
+			return err
+		}
+		if err := writeExclusive(confPath, confData); err != nil {
+			if rollbackErr := removeConfigIfContentsMatch(path, jsonData); rollbackErr != nil {
+				return fmt.Errorf("%w; could not roll back the initial JSON file: %v", err, rollbackErr)
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return "", err
 	}
 	return path, nil
@@ -284,10 +288,51 @@ func persistConfigFiles(files configFileData, load configLoadContext, jsonData, 
 	if load.options.DryRun {
 		return nil
 	}
+	return withConfigWriteLock(load.path, func() error {
+		if err := ensureConfigSourceSnapshot(files, load.path, load.confPath); err != nil {
+			return err
+		}
+		jsonTemp, err := prepareAtomicWrite(load.path, jsonData)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(jsonTemp)
+		confTemp, err := prepareAtomicWrite(load.confPath, confData)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(confTemp)
+
+		if err := ensureConfigSourceSnapshot(files, load.path, load.confPath); err != nil {
+			return err
+		}
+		if err := os.Rename(jsonTemp, load.path); err != nil {
+			return fmt.Errorf("replace config %s: %w", load.path, err)
+		}
+		rollbackJSON := func(cause error) error {
+			if rollbackErr := rollbackConfigFile(load.path, jsonData, files.jsonData, files.jsonExists); rollbackErr != nil {
+				return fmt.Errorf("%w; JSON rollback was not applied: %v", cause, rollbackErr)
+			}
+			return cause
+		}
+		if err := ensureConfigFileSnapshot(load.confPath, files.confData, files.confExists); err != nil {
+			return rollbackJSON(err)
+		}
+		if err := ensureConfigFileSnapshot(load.path, jsonData, true); err != nil {
+			return rollbackJSON(err)
+		}
+		if err := os.Rename(confTemp, load.confPath); err != nil {
+			return rollbackJSON(fmt.Errorf("replace config %s: %w", load.confPath, err))
+		}
+		return nil
+	})
+}
+
+func withConfigWriteLock(path string, operation func() error) error {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 
-	lock := flock.New(load.path + ".lock")
+	lock := flock.New(path + ".lock")
 	locked, err := lock.TryLock()
 	if err != nil {
 		return fmt.Errorf("lock configuration files before writing: %w", err)
@@ -296,46 +341,66 @@ func persistConfigFiles(files configFileData, load configLoadContext, jsonData, 
 		return errors.New("another gh-kamikaze process is updating these configuration files; retry after it finishes")
 	}
 	defer lock.Unlock()
+	return operation()
+}
 
-	if err := ensureConfigSourceSnapshot(files, load.path, load.confPath); err != nil {
-		return err
-	}
-	if err := writeAtomic(load.path, jsonData); err != nil {
-		return err
-	}
-	files.jsonData = jsonData
-	files.jsonExists = true
-	if err := ensureConfigSourceSnapshot(files, load.path, load.confPath); err != nil {
-		return err
-	}
-	if err := writeAtomic(load.confPath, confData); err != nil {
-		return err
+func requireConfigPathAbsent(path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("configuration already exists at %s; it was not changed", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check config %s: %w", path, err)
 	}
 	return nil
 }
 
+func removeConfigIfContentsMatch(path string, expected []byte) error {
+	current, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(current, expected) {
+		return fmt.Errorf("%s no longer contains the bytes created by this initialization", path)
+	}
+	return os.Remove(path)
+}
+
+func rollbackConfigFile(path string, written, original []byte, originallyExisted bool) error {
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s before rollback: %w", path, err)
+	}
+	if !bytes.Equal(current, written) {
+		return fmt.Errorf("%s changed after this operation wrote it; preserving the newer contents", path)
+	}
+	if originallyExisted {
+		return writeAtomic(path, original)
+	}
+	return os.Remove(path)
+}
+
 func ensureConfigSourceSnapshot(files configFileData, path, confPath string) error {
-	for _, source := range []struct {
-		path   string
-		data   []byte
-		exists bool
-	}{
-		{path: path, data: files.jsonData, exists: files.jsonExists},
-		{path: confPath, data: files.confData, exists: files.confExists},
-	} {
-		current, err := os.ReadFile(source.path)
-		if errors.Is(err, os.ErrNotExist) {
-			if source.exists {
-				return fmt.Errorf("configuration file %s changed while it was being read; reload before retrying", source.path)
-			}
-			continue
+	if err := ensureConfigFileSnapshot(path, files.jsonData, files.jsonExists); err != nil {
+		return err
+	}
+	return ensureConfigFileSnapshot(confPath, files.confData, files.confExists)
+}
+
+func ensureConfigFileSnapshot(path string, data []byte, exists bool) error {
+	current, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if exists {
+			return fmt.Errorf("configuration file %s changed while it was being read; reload before retrying", path)
 		}
-		if err != nil {
-			return fmt.Errorf("recheck config %s before writing: %w", source.path, err)
-		}
-		if !source.exists || !bytes.Equal(current, source.data) {
-			return fmt.Errorf("configuration file %s changed while it was being read; reload before retrying", source.path)
-		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("recheck config %s before writing: %w", path, err)
+	}
+	if !exists || !bytes.Equal(current, data) {
+		return fmt.Errorf("configuration file %s changed while it was being read; reload before retrying", path)
 	}
 	return nil
 }
@@ -780,9 +845,15 @@ func renderConfLine(line string, values map[string]string, seen map[string]bool,
 	canonical := canonicalConfKey(key)
 	value, known := values[canonical]
 	if !known {
-		if !isProfileActionLockKey(key) {
-			output.WriteString(line + "\n")
+		if isProfileActionLockKey(key) {
+			eq := strings.IndexByte(line, '=')
+			_, comment := splitValueComment(strings.TrimSpace(line[eq+1:]))
+			if comment != "" {
+				output.WriteString(comment + "\n")
+			}
+			return
 		}
+		output.WriteString(line + "\n")
 		return
 	}
 	eq := strings.IndexByte(line, '=')
@@ -857,35 +928,46 @@ func sortedProfileNames(profiles map[string]ProfileSettings) []string {
 }
 
 func writeAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("create config directory %s: %w", dir, err)
-	}
-	file, err := os.CreateTemp(dir, ".gh-kamikaze-config-*")
+	tmp, err := prepareAtomicWrite(path, data)
 	if err != nil {
-		return fmt.Errorf("create temporary config for %s: %w", path, err)
+		return err
 	}
-	tmp := file.Name()
 	defer os.Remove(tmp)
-	if err := file.Chmod(0600); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("set permissions on temporary config: %w", err)
-	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("write temporary config: %w", err)
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("sync temporary config: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close temporary config: %w", err)
-	}
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("replace config %s: %w", path, err)
 	}
 	return nil
+}
+
+func prepareAtomicWrite(path string, data []byte) (string, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", fmt.Errorf("create config directory %s: %w", dir, err)
+	}
+	file, err := os.CreateTemp(dir, ".gh-kamikaze-config-*")
+	if err != nil {
+		return "", fmt.Errorf("create temporary config for %s: %w", path, err)
+	}
+	tmp := file.Name()
+	cleanup := func(cause error) (string, error) {
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return "", cause
+	}
+	if err := file.Chmod(0600); err != nil {
+		return cleanup(fmt.Errorf("set permissions on temporary config: %w", err))
+	}
+	if _, err := file.Write(data); err != nil {
+		return cleanup(fmt.Errorf("write temporary config: %w", err))
+	}
+	if err := file.Sync(); err != nil {
+		return cleanup(fmt.Errorf("sync temporary config: %w", err))
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("close temporary config: %w", err)
+	}
+	return tmp, nil
 }
 
 // ResolveProfile returns the selected profile settings. The default profile

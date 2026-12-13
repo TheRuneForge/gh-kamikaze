@@ -75,11 +75,18 @@ func dispatchFixtureGH(command string, args []string) int {
 }
 
 func runFixtureActionsLock() int {
+	path := filepath.Join(".github", "workflows", "actions.lock")
+	if os.Getenv("GH_DELETE_ACTIONS_LOCK") == "1" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		return 0
+	}
 	content := os.Getenv("GH_ACTIONS_LOCK_CONTENT")
 	if content == "" {
 		return 0
 	}
-	path := filepath.Join(".github", "workflows", "actions.lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -246,6 +253,11 @@ func TestValidateRunChangesRejectsLocalActionMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: ./actions/local\n")
+	action := filepath.Join(repo, "actions", "local", "action.yml")
+	if err := os.MkdirAll(filepath.Dir(action), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, action, "name: local\nruns:\n  using: composite\n  steps: []\n")
 	runActionsLock, err := validateRunChanges(context.Background(), repo, true)
 	if err == nil || !strings.Contains(err.Error(), "separate review") {
 		t.Fatalf("expected local action migration to be rejected, got run=%v err=%v", runActionsLock, err)
@@ -255,13 +267,33 @@ func TestValidateRunChangesRejectsLocalActionMigration(t *testing.T) {
 	}
 }
 
+func TestValidateRunChangesAllowsLocalReusableWorkflow(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs:\n  build:\n    uses: ./.github/workflows/build.yml\n")
+	lockfile := filepath.Join(repo, ".github", "workflows", "actions.lock")
+	writeFile(t, lockfile, "version: v0.0.3\n")
+	runActionsLock, err := validateRunChanges(context.Background(), repo, true)
+	if err != nil || !runActionsLock {
+		t.Fatalf("local reusable workflows should remain eligible for Actions Lock: run=%v err=%v", runActionsLock, err)
+	}
+}
+
 func TestHasLocalActionReferencesDetectsCompositeActionDefinitions(t *testing.T) {
 	repo, _, _ := setupFixture(t)
 	action := filepath.Join(repo, "actions", "composite", "action.yml")
 	if err := os.MkdirAll(filepath.Dir(action), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, action, "name: composite\nruns:\n  using: composite\n  steps:\n    - uses: ../shared\n")
+	writeFile(t, action, "name: composite\nruns:\n  using: composite\n  steps:\n    - uses: ./actions/shared\n")
+	sharedAction := filepath.Join(repo, "actions", "shared", "action.yml")
+	if err := os.MkdirAll(filepath.Dir(sharedAction), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, sharedAction, "name: shared\nruns:\n  using: composite\n  steps: []\n")
 	found, err := hasLocalActionReferences(context.Background(), repo)
 	if err != nil {
 		t.Fatalf("hasLocalActionReferences() error: %v", err)
@@ -679,6 +711,25 @@ func TestRunActionsLockCommitsExactlyTheVerifiedLockfile(t *testing.T) {
 	}
 }
 
+func TestRunActionsLockCanRemoveLastLockfile(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	prepareActionsLockFixture(t, repo)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_DELETE_ACTIONS_LOCK", "1")
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err := a.runAt(context.Background(), Options{ActionLock: true, Yes: true, Remote: "origin", NoAutoMerge: true}, repo)
+	if err != nil {
+		t.Fatalf("runAt() should commit a verified last-lockfile deletion: %v\n%s", err, output.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".github", "workflows", "actions.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("actions.lock still exists or could not be inspected: %v", err)
+	}
+	if _, err := runGit(repo, "show", "HEAD:.github/workflows/actions.lock"); err == nil {
+		t.Fatal("deleted actions.lock was unexpectedly committed")
+	}
+}
+
 func TestRunActionsLockVerificationFailurePreservesBranchWithoutCommit(t *testing.T) {
 	repo, _, bin := setupFixture(t)
 	prepareActionsLockFixture(t, repo)
@@ -887,7 +938,8 @@ func TestCleanupEmptyMaintenanceBranchDeletesUnchangedTip(t *testing.T) {
 
 func TestVerifyMaintenanceSnapshotRejectsRenameIntoActionsLock(t *testing.T) {
 	repo, _, _ := setupFixture(t)
-	writeFile(t, filepath.Join(repo, "README.md"), "reviewed\n")
+	mustGit(t, repo, "config", "diff.renames", "true")
+	writeFile(t, filepath.Join(repo, "README.md"), "identical content\n")
 	mustGit(t, repo, "add", "-A")
 	mustGit(t, repo, "commit", "-m", "test: create reviewed snapshot")
 	reviewedTree := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD^{tree}"))
@@ -896,7 +948,7 @@ func TestVerifyMaintenanceSnapshotRejectsRenameIntoActionsLock(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(lockfile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, lockfile, "version: v0.0.3\n")
+	writeFile(t, lockfile, "identical content\n")
 	mustGit(t, repo, "add", "-A")
 	maintenanceTree := strings.TrimSpace(mustGit(t, repo, "write-tree"))
 	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {
@@ -922,6 +974,30 @@ func TestCleanupEmptyMaintenanceBranchPreservesBranchCheckedOutInOtherWorktree(t
 	retainedSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", gitHeadsPrefix+branch))
 	if retainedSHA != startSHA {
 		t.Fatalf("retained branch SHA = %q, want %q", retainedSHA, startSHA)
+	}
+}
+
+func TestPreserveWorkflowUseCommentsRestoresDroppedInlineComment(t *testing.T) {
+	reviewed := "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4 # pinned for stability\n"
+	maintained := "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n"
+	want := "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # pinned for stability\n"
+	if got := preserveWorkflowUseComments(reviewed, maintained); got != want {
+		t.Fatalf("preserveWorkflowUseComments() = %q, want %q", got, want)
+	}
+}
+
+func TestRestoreBranchRefIfAbsentDoesNotReplaceConcurrentRef(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	ref := gitHeadsPrefix + "kamikaze/recreated"
+	mustGit(t, repo, "commit", "--allow-empty", "-m", "test: create second fixture commit")
+	original := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+	other := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD^"))
+	mustGit(t, repo, "update-ref", ref, other)
+	if err := restoreBranchRefIfAbsent(context.Background(), repo, ref, original); err == nil {
+		t.Fatal("create-only restore should reject an existing concurrent ref")
+	}
+	if got := strings.TrimSpace(mustGit(t, repo, "rev-parse", ref)); got != other {
+		t.Fatalf("concurrent ref was overwritten: got %s, want %s", got, other)
 	}
 }
 

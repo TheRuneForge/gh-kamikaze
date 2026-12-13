@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,6 +94,69 @@ func TestInitConfigCreatesDefaultsAndDoesNotOverwrite(t *testing.T) {
 	}
 	if string(after) != string(before) {
 		t.Fatal("existing config was modified")
+	}
+}
+
+func TestInitConfigRespectsSharedConfigWriteLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock := flock.New(path + ".lock")
+	if err := lock.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initConfigAt(path); err == nil || !strings.Contains(err.Error(), "another gh-kamikaze process") {
+		_ = lock.Unlock()
+		t.Fatalf("initConfigAt() should respect the config write lock, got %v", err)
+	}
+	if err := lock.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initConfigAt(path); err != nil {
+		t.Fatalf("initConfigAt() after releasing lock: %v", err)
+	}
+	if _, err := os.Stat(defaultConfPath(path)); err != nil {
+		t.Fatalf("successful initialization did not leave the companion config: %v", err)
+	}
+}
+
+func TestRollbackConfigFilePreservesNewerExternalEdit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	original := []byte("original")
+	written := []byte("written by sync")
+	newer := []byte("newer user edit")
+	if err := os.WriteFile(path, newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rollbackConfigFile(path, written, original, true); err == nil {
+		t.Fatal("rollback should refuse to overwrite a newer external edit")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, newer) {
+		t.Fatalf("newer external edit was overwritten: %q", got)
+	}
+	if err := os.WriteFile(path, written, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rollbackConfigFile(path, written, original, true); err != nil {
+		t.Fatalf("rollback of owned write failed: %v", err)
+	}
+	got, err = os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("owned write was not rolled back: %q, err=%v", got, err)
+	}
+}
+
+func TestRenderConfKeepsCommentWhenRemovingObsoleteProfile(t *testing.T) {
+	cfg := Config{Profiles: map[string]ProfileSettings{defaultProfile: {ActionLock: false}}}
+	got := renderConf(cfg, "PROFILE.old.ACTION_LOCK=true # retained for release notes\nPROFILE.default.ACTION_LOCK=true\n")
+	want := "# retained for release notes\nPROFILE.default.ACTION_LOCK=false\n"
+	if got != want {
+		t.Fatalf("renderConf() = %q, want %q", got, want)
 	}
 }
 

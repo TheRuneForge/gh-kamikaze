@@ -314,7 +314,7 @@ func hasLocalActionReferences(ctx context.Context, root string) (bool, error) {
 		if err := yaml.Unmarshal(contents, &document); err != nil {
 			return false, fmt.Errorf("parse %s while checking local action references: %w", path, err)
 		}
-		if yamlContainsLocalActionReference(&document) {
+		if yamlContainsLocalActionReference(&document, root) {
 			return true, nil
 		}
 	}
@@ -331,37 +331,54 @@ func isActionsLockYAML(path string) bool {
 		filepath.Base(filepath.FromSlash(path)) == "action.yaml"
 }
 
-func yamlContainsLocalActionReference(node *yaml.Node) bool {
+func yamlContainsLocalActionReference(node *yaml.Node, root string) bool {
 	if node == nil {
 		return false
 	}
-	return yamlMappingHasLocalActionReference(node) ||
-		yamlChildrenContainLocalActionReference(node.Content)
+	return yamlMappingHasLocalActionReference(node, root) ||
+		yamlChildrenContainLocalActionReference(node.Content, root)
 }
 
-func yamlMappingHasLocalActionReference(node *yaml.Node) bool {
+func yamlMappingHasLocalActionReference(node *yaml.Node, root string) bool {
 	if node.Kind != yaml.MappingNode {
 		return false
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		if isLocalActionReference(node.Content[i], node.Content[i+1]) {
+		if isLocalActionReference(node.Content[i], node.Content[i+1], root) {
 			return true
 		}
 	}
 	return false
 }
 
-func isLocalActionReference(key, value *yaml.Node) bool {
+func isLocalActionReference(key, value *yaml.Node, root string) bool {
 	if key.Value != "uses" || value.Kind != yaml.ScalarNode {
 		return false
 	}
 	ref := strings.TrimSpace(value.Value)
-	return strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "../")
+	if !strings.HasPrefix(ref, "./") && !strings.HasPrefix(ref, "../") {
+		return false
+	}
+	if strings.HasSuffix(strings.ToLower(ref), ".yml") || strings.HasSuffix(strings.ToLower(ref), ".yaml") {
+		return false
+	}
+	target := filepath.Clean(filepath.Join(root, filepath.FromSlash(ref)))
+	relative, err := filepath.Rel(root, target)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return false
+	}
+	for _, manifest := range []string{"action.yml", "action.yaml"} {
+		info, err := os.Stat(filepath.Join(target, manifest))
+		if err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
-func yamlChildrenContainLocalActionReference(children []*yaml.Node) bool {
+func yamlChildrenContainLocalActionReference(children []*yaml.Node, root string) bool {
 	for _, child := range children {
-		if yamlContainsLocalActionReference(child) {
+		if yamlContainsLocalActionReference(child, root) {
 			return true
 		}
 	}
@@ -588,6 +605,9 @@ func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (stri
 		return "", "", fmt.Errorf("Actions Lock failed on %s; branch and working tree are preserved: %w", plan.branch, err)
 	}
 	fmt.Fprintln(a.Out, "Actions Lock completed")
+	if err := restoreWorkflowUseComments(ctx, plan.root, plan.reviewedTree); err != nil {
+		return "", "", fmt.Errorf("preserve workflow comments after Actions Lock: %w", err)
+	}
 
 	lockfile := filepath.Join(".github", "workflows", "actions.lock")
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "read-tree", "HEAD"); err != nil {
@@ -596,20 +616,35 @@ func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (stri
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "add", "-A"); err != nil {
 		return "", "", fmt.Errorf("stage maintenance snapshot: %w", err)
 	}
-	stagedLockSHA, err := gitOutput(ctx, plan.root, plan.indexEnv, "rev-parse", ":"+filepath.ToSlash(lockfile))
-	if err != nil {
-		return "", "", fmt.Errorf("read staged Actions Lock file: %w", err)
+	lockPath := filepath.ToSlash(lockfile)
+	stagedLockSHA, lockErr := gitOutput(ctx, plan.root, plan.indexEnv, "rev-parse", ":"+lockPath)
+	lockMissing := false
+	if lockErr != nil {
+		if _, statErr := os.Stat(filepath.Join(plan.root, lockfile)); !errors.Is(statErr, os.ErrNotExist) {
+			return "", "", fmt.Errorf("read staged Actions Lock file: %w", lockErr)
+		}
+		stagedEntry, entryErr := gitOutput(ctx, plan.root, plan.indexEnv, gitLsFilesCommand, "--stage", "--", lockPath)
+		if entryErr != nil || strings.TrimSpace(stagedEntry) != "" {
+			return "", "", fmt.Errorf("Actions Lock file is absent from the working tree but remains in the staged index: %w", lockErr)
+		}
+		lockMissing = true
 	}
 
 	if _, err := ghOutput(ctx, plan.root, "actions-lock", "--verify"); err != nil {
 		return "", "", fmt.Errorf("verify Actions Lock maintenance output: %w", err)
 	}
-	verifiedLockSHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
-	if err != nil {
-		return "", "", fmt.Errorf("hash verified Actions Lock file: %w", err)
-	}
-	if strings.TrimSpace(stagedLockSHA) != strings.TrimSpace(verifiedLockSHA) {
-		return "", "", errors.New("staged Actions Lock file differs from the verified file; no commit was made and the branch was preserved")
+	if lockMissing {
+		if _, err := os.Stat(filepath.Join(plan.root, lockfile)); !errors.Is(err, os.ErrNotExist) {
+			return "", "", errors.New("Actions Lock file reappeared during verification; no commit was made and the branch was preserved")
+		}
+	} else {
+		verifiedLockSHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
+		if err != nil {
+			return "", "", fmt.Errorf("hash verified Actions Lock file: %w", err)
+		}
+		if strings.TrimSpace(stagedLockSHA) != strings.TrimSpace(verifiedLockSHA) {
+			return "", "", errors.New("staged Actions Lock file differs from the verified file; no commit was made and the branch was preserved")
+		}
 	}
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitQuietFlag, "--", ".github/workflows"); err != nil {
 		return "", "", errors.New("workflow files changed during Actions Lock verification; no commit was made and the branch was preserved")
@@ -674,13 +709,18 @@ func cleanupEmptyMaintenanceBranch(ctx context.Context, plan runPlan) error {
 	}
 	if checkedOut {
 		if _, err := gitOutput(ctx, plan.root, nil, "show-ref", "--verify", gitQuietFlag, ref); err != nil {
-			if _, restoreErr := gitOutput(ctx, plan.root, nil, "update-ref", ref, plan.branchStartSHA); restoreErr != nil {
-				return fmt.Errorf("maintenance produced no changes; branch %s was checked out concurrently and could not be restored: %w", plan.branch, restoreErr)
+			if restoreErr := restoreBranchRefIfAbsent(ctx, plan.root, ref, plan.branchStartSHA); restoreErr != nil {
+				return fmt.Errorf("maintenance produced no changes; branch %s was checked out concurrently and could not be restored without replacing another ref: %w", plan.branch, restoreErr)
 			}
 		}
 		return fmt.Errorf("maintenance produced no changes; temporary branch %s became checked out in another worktree and was preserved", plan.branch)
 	}
 	return ErrNoChanges
+}
+
+func restoreBranchRefIfAbsent(ctx context.Context, root, ref, sha string) error {
+	_, err := gitOutput(ctx, root, nil, "update-ref", ref, sha, "")
+	return err
 }
 
 func branchCheckedOutInWorktree(ctx context.Context, root, ref string) (bool, error) {
@@ -811,6 +851,91 @@ func verifyMaintenancePath(ctx context.Context, root, reviewedTree, maintenanceT
 		return fmt.Errorf("workflow %s changed outside dependency references", path)
 	}
 	return nil
+}
+
+func restoreWorkflowUseComments(ctx context.Context, root, reviewedTree string) error {
+	reviewedTree = strings.TrimSpace(reviewedTree)
+	paths, err := gitOutput(ctx, root, nil, "ls-tree", "-r", "--name-only", "-z", reviewedTree, "--", ".github/workflows")
+	if err != nil {
+		return fmt.Errorf("list workflow files: %w", err)
+	}
+	for _, path := range strings.Split(strings.TrimSuffix(paths, "\x00"), "\x00") {
+		if !strings.HasSuffix(path, ".yml") && !strings.HasSuffix(path, ".yaml") {
+			continue
+		}
+		reviewed, err := gitOutput(ctx, root, nil, "show", reviewedTree+":"+path)
+		if err != nil {
+			continue
+		}
+		filename := filepath.Join(root, filepath.FromSlash(path))
+		current, err := os.ReadFile(filename)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read maintained workflow %s: %w", path, err)
+		}
+		updated := preserveWorkflowUseComments(reviewed, string(current))
+		if updated == string(current) {
+			continue
+		}
+		info, err := os.Stat(filename)
+		if err != nil {
+			return fmt.Errorf("inspect maintained workflow %s: %w", path, err)
+		}
+		if err := os.WriteFile(filename, []byte(updated), info.Mode().Perm()); err != nil {
+			return fmt.Errorf("restore comments in workflow %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func preserveWorkflowUseComments(reviewed, maintained string) string {
+	originalNodes := workflowUseNodesFromContents(reviewed)
+	maintainedNodes := workflowUseNodesFromContents(maintained)
+	if len(originalNodes) == 0 || len(originalNodes) != len(maintainedNodes) {
+		return maintained
+	}
+	originalLines := strings.Split(reviewed, "\n")
+	maintainedLines := strings.Split(maintained, "\n")
+	var replacements []workflowUseReplacement
+	for i, originalNode := range originalNodes {
+		lineIndex, line, _, end, ok := workflowUseNodeBounds(originalLines, originalNode)
+		if !ok {
+			continue
+		}
+		comment := strings.TrimSpace(line[end:])
+		if !strings.HasPrefix(comment, "#") {
+			continue
+		}
+		maintainedIndex, maintainedLine, _, maintainedEnd, ok := workflowUseNodeBounds(maintainedLines, maintainedNodes[i])
+		if !ok || maintainedIndex != lineIndex {
+			return maintained
+		}
+		if strings.HasPrefix(strings.TrimSpace(maintainedLine[maintainedEnd:]), "#") {
+			continue
+		}
+		replacements = append(replacements, workflowUseReplacement{
+			lineIndex: maintainedIndex,
+			start:     maintainedEnd,
+			end:       maintainedEnd,
+			value:     " " + comment,
+		})
+	}
+	applyWorkflowUseReplacements(maintainedLines, replacements)
+	return strings.Join(maintainedLines, "\n")
+}
+
+func workflowUseNodesFromContents(contents string) []*yaml.Node {
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte(contents), &document); err != nil || len(document.Content) == 0 {
+		return nil
+	}
+	jobs := yamlMappingValue(document.Content[0], "jobs")
+	if jobs == nil || jobs.Kind != yaml.MappingNode {
+		return nil
+	}
+	return workflowUseNodes(jobs)
 }
 
 func readGitTreeEntry(ctx context.Context, root, tree, path string) (string, string, error) {
