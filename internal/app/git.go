@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 func ensureNoOperationInProgress(ctx context.Context, root string) error {
@@ -38,8 +40,7 @@ func validateBranch(branch string) error {
 }
 
 func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	return err == nil && (info.Mode()&os.ModeCharDevice) != 0
+	return f != nil && term.IsTerminal(int(f.Fd()))
 }
 
 func gitOutput(ctx context.Context, dir string, env map[string]string, args ...string) (string, error) {

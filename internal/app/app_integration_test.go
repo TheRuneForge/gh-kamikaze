@@ -103,6 +103,13 @@ func verifyFixtureActionsLock() int {
 			return 2
 		}
 	}
+	if os.Getenv("GH_MUTATE_WORKFLOW_DURING_VERIFY") == "1" {
+		path := filepath.Join(".github", "workflows", "ci.yml")
+		if err := os.WriteFile(path, []byte("name: changed during verification\n"), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+	}
 	return 0
 }
 
@@ -261,6 +268,41 @@ func TestHasLocalActionReferencesDetectsCompositeActionDefinitions(t *testing.T)
 	}
 	if !found {
 		t.Fatal("expected local reference in composite action definition to be detected")
+	}
+}
+
+func TestHasLocalActionReferencesSkipsTrackedFilesDeletedAfterListing(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs: {}\n")
+	mustGit(t, repo, "add", ".github/workflows/ci.yml")
+	if err := os.Remove(workflow); err != nil {
+		t.Fatal(err)
+	}
+	found, err := hasLocalActionReferences(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("deleted tracked workflow should be skipped, got %v", err)
+	}
+	if found {
+		t.Fatal("deleted workflow unexpectedly contained a local action reference")
+	}
+}
+
+func TestBatchActionsLockPreflightContinuesAfterRepositoryInspectionError(t *testing.T) {
+	invalid := t.TempDir()
+	writeFile(t, filepath.Join(invalid, ".github"), "not a directory")
+	valid, _, _ := setupFixture(t)
+	workflow := filepath.Join(valid, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs: {}\n")
+	got := firstRepositoryWithActionsLockInputs([]string{invalid, valid})
+	if got != valid {
+		t.Fatalf("firstRepositoryWithActionsLockInputs() = %q, want %q", got, valid)
 	}
 }
 
@@ -668,6 +710,24 @@ func TestRunActionsLockVerificationFailurePreservesBranchWithoutCommit(t *testin
 	}
 }
 
+func TestRunActionsLockRejectsWorkflowMutationDuringVerification(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	prepareActionsLockFixture(t, repo)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_ACTIONS_LOCK_CONTENT", "version: v0.0.3\ndependencies: {}\n")
+	t.Setenv("GH_MUTATE_WORKFLOW_DURING_VERIFY", "1")
+	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err := a.runAt(context.Background(), Options{ActionLock: true, Yes: true, Remote: "origin", NoAutoMerge: true}, repo)
+	if err == nil || !strings.Contains(err.Error(), "workflow files changed during Actions Lock verification") {
+		t.Fatalf("runAt() error = %v, want workflow mutation detection\n%s", err, output.String())
+	}
+	if got := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD")); got != startSHA {
+		t.Fatalf("HEAD moved to %s; mutated workflow must not be committed", got)
+	}
+}
+
 func TestRunActionsLockRejectsLockfileMutationDuringVerification(t *testing.T) {
 	repo, _, bin := setupFixture(t)
 	prepareActionsLockFixture(t, repo)
@@ -681,7 +741,7 @@ func TestRunActionsLockRejectsLockfileMutationDuringVerification(t *testing.T) {
 	var output strings.Builder
 	a := &App{In: strings.NewReader(""), Out: &output}
 	err := a.runAt(context.Background(), Options{ActionLock: true, Yes: true, Remote: "origin", NoAutoMerge: true}, repo)
-	if err == nil || !strings.Contains(err.Error(), "changed during verification") {
+	if err == nil || !strings.Contains(err.Error(), "staged Actions Lock file differs from the verified file") {
 		t.Fatalf("runAt() error = %v, want lockfile mutation detection", err)
 	}
 	if got := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD")); got != startSHA {
@@ -783,6 +843,27 @@ func TestCleanupEmptyMaintenanceBranchPreservesChangedTip(t *testing.T) {
 	retainedSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", gitHeadsPrefix+branch))
 	if retainedSHA != advancedSHA {
 		t.Fatalf("retained branch SHA = %q, want %q", retainedSHA, advancedSHA)
+	}
+}
+
+func TestCleanupEmptyMaintenanceBranchPreservesUnmergedTip(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+	branch := "kamikaze/maintenance"
+	mustGit(t, repo, "branch", branch)
+	mustGit(t, repo, "switch", "--orphan", "unrelated")
+	writeFile(t, filepath.Join(repo, "unrelated.txt"), "unrelated history\n")
+	mustGit(t, repo, "add", "unrelated.txt")
+	mustGit(t, repo, "commit", "-m", "test: create unrelated history")
+
+	err := cleanupEmptyMaintenanceBranch(context.Background(), runPlan{
+		root: repo, branchNow: "unrelated", branch: branch, branchStartSHA: startSHA,
+	})
+	if err == nil || !strings.Contains(err.Error(), "not safely merged") {
+		t.Fatalf("cleanup error = %v, want unmerged branch preservation", err)
+	}
+	if got := strings.TrimSpace(mustGit(t, repo, "rev-parse", gitHeadsPrefix+branch)); got != startSHA {
+		t.Fatalf("unmerged temporary branch tip = %s, want preserved %s", got, startSHA)
 	}
 }
 

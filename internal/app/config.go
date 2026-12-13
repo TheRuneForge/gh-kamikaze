@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/gofrs/flock"
 )
 
 // ProfileSettings contains opt-in behavior bundled under a user-chosen name.
@@ -274,19 +278,73 @@ func parseConfigFiles(files configFileData, load configLoadContext) (Config, Con
 	return jsonCfg, confCfg, nil
 }
 
-func writeConfigIfAllowed(path string, data []byte, options ConfigLoadOptions) error {
-	if options.DryRun {
+var configWriteMu sync.Mutex
+
+func persistConfigFiles(files configFileData, load configLoadContext, jsonData, confData []byte) error {
+	if load.options.DryRun {
 		return nil
 	}
-	return writeAtomic(path, data)
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+
+	lock := flock.New(load.path + ".lock")
+	locked, err := lock.TryLock()
+	if err != nil {
+		return fmt.Errorf("lock configuration files before writing: %w", err)
+	}
+	if !locked {
+		return errors.New("another gh-kamikaze process is updating these configuration files; retry after it finishes")
+	}
+	defer lock.Unlock()
+
+	if err := ensureConfigSourceSnapshot(files, load.path, load.confPath); err != nil {
+		return err
+	}
+	if err := writeAtomic(load.path, jsonData); err != nil {
+		return err
+	}
+	files.jsonData = jsonData
+	files.jsonExists = true
+	if err := ensureConfigSourceSnapshot(files, load.path, load.confPath); err != nil {
+		return err
+	}
+	if err := writeAtomic(load.confPath, confData); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureConfigSourceSnapshot(files configFileData, path, confPath string) error {
+	for _, source := range []struct {
+		path   string
+		data   []byte
+		exists bool
+	}{
+		{path: path, data: files.jsonData, exists: files.jsonExists},
+		{path: confPath, data: files.confData, exists: files.confExists},
+	} {
+		current, err := os.ReadFile(source.path)
+		if errors.Is(err, os.ErrNotExist) {
+			if source.exists {
+				return fmt.Errorf("configuration file %s changed while it was being read; reload before retrying", source.path)
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("recheck config %s before writing: %w", source.path, err)
+		}
+		if !source.exists || !bytes.Equal(current, source.data) {
+			return fmt.Errorf("configuration file %s changed while it was being read; reload before retrying", source.path)
+		}
+	}
+	return nil
 }
 
 func loadJSONOnly(path, confPath string, jsonData []byte, cfg *Config, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	addMissingJSONDefaults(jsonData, cfg, out)
-	if err := writeConfigIfAllowed(confPath, []byte(renderConf(*cfg, "")), options); err != nil {
-		return Config{}, err
-	}
-	if err := writeConfigIfAllowed(path, mustEncodeConfig(*cfg), options); err != nil {
+	files := configFileData{jsonData: jsonData, jsonExists: true}
+	load := configLoadContext{path: path, confPath: confPath, options: options}
+	if err := persistConfigFiles(files, load, mustEncodeConfig(*cfg), []byte(renderConf(*cfg, ""))); err != nil {
 		return Config{}, err
 	}
 	return *cfg, nil
@@ -294,10 +352,9 @@ func loadJSONOnly(path, confPath string, jsonData []byte, cfg *Config, out io.Wr
 
 func loadConfOnly(path, confPath string, confData []byte, cfg *Config, out io.Writer, options ConfigLoadOptions) (Config, error) {
 	addMissingDefaults(cfg, out)
-	if err := writeConfigIfAllowed(path, mustEncodeConfig(*cfg), options); err != nil {
-		return Config{}, err
-	}
-	if err := writeConfigIfAllowed(confPath, []byte(renderConf(*cfg, string(confData))), options); err != nil {
+	files := configFileData{confData: confData, confExists: true}
+	load := configLoadContext{path: path, confPath: confPath, options: options}
+	if err := persistConfigFiles(files, load, mustEncodeConfig(*cfg), []byte(renderConf(*cfg, string(confData)))); err != nil {
 		return Config{}, err
 	}
 	return *cfg, nil
@@ -313,10 +370,7 @@ func reconcileConfigFiles(files configFileData, jsonCfg, confCfg Config, load co
 		return resolveConfigConflict(files, jsonCfg, confCfg, load)
 	}
 	if files.jsonRepaired || files.confRepaired || jsonMissing || confMissing {
-		if err := writeConfigIfAllowed(load.path, mustEncodeConfig(jsonCfg), load.options); err != nil {
-			return Config{}, err
-		}
-		if err := writeConfigIfAllowed(load.confPath, []byte(renderConf(jsonCfg, string(files.confData))), load.options); err != nil {
+		if err := persistConfigFiles(files, load, mustEncodeConfig(jsonCfg), []byte(renderConf(jsonCfg, string(files.confData)))); err != nil {
 			return Config{}, err
 		}
 	}
@@ -329,10 +383,7 @@ func resolveConfigConflict(files configFileData, jsonCfg, confCfg Config, load c
 			fmt.Fprintln(load.out, "[INFO] Configuration conflict; conflicting values use false (default)")
 		}
 		resolved := resolveDefaultConfigConflict(jsonCfg, confCfg)
-		if err := writeConfigIfAllowed(load.path, mustEncodeConfig(resolved), load.options); err != nil {
-			return Config{}, err
-		}
-		if err := writeConfigIfAllowed(load.confPath, []byte(renderConf(resolved, string(files.confData))), load.options); err != nil {
+		if err := persistConfigFiles(files, load, mustEncodeConfig(resolved), []byte(renderConf(resolved, string(files.confData)))); err != nil {
 			return Config{}, err
 		}
 		return resolved, nil
@@ -351,18 +402,12 @@ func resolveConfigConflict(files configFileData, jsonCfg, confCfg Config, load c
 	}
 	switch strings.TrimSpace(choice) {
 	case "1":
-		if err := writeConfigIfAllowed(load.path, mustEncodeConfig(confCfg), load.options); err != nil {
-			return Config{}, err
-		}
-		if err := writeConfigIfAllowed(load.confPath, []byte(renderConf(confCfg, string(files.confData))), load.options); err != nil {
+		if err := persistConfigFiles(files, load, mustEncodeConfig(confCfg), []byte(renderConf(confCfg, string(files.confData)))); err != nil {
 			return Config{}, err
 		}
 		return confCfg, nil
 	case "2":
-		if err := writeConfigIfAllowed(load.confPath, []byte(renderConf(jsonCfg, string(files.confData))), load.options); err != nil {
-			return Config{}, err
-		}
-		if err := writeConfigIfAllowed(load.path, mustEncodeConfig(jsonCfg), load.options); err != nil {
+		if err := persistConfigFiles(files, load, mustEncodeConfig(jsonCfg), []byte(renderConf(jsonCfg, string(files.confData)))); err != nil {
 			return Config{}, err
 		}
 		return jsonCfg, nil
@@ -375,15 +420,15 @@ func resolveDefaultConfigConflict(jsonCfg, confCfg Config) Config {
 	resolved := Config{Profiles: make(map[string]ProfileSettings)}
 	for name, left := range jsonCfg.Profiles {
 		right, exists := confCfg.Profiles[name]
-		if exists && left.ActionLock == right.ActionLock {
+		if !exists || left.ActionLock == right.ActionLock {
 			resolved.Profiles[name] = left
 		} else {
 			resolved.Profiles[name] = ProfileSettings{}
 		}
 	}
-	for name := range confCfg.Profiles {
-		if _, exists := resolved.Profiles[name]; !exists {
-			resolved.Profiles[name] = ProfileSettings{}
+	for name, right := range confCfg.Profiles {
+		if _, exists := jsonCfg.Profiles[name]; !exists {
+			resolved.Profiles[name] = right
 		}
 	}
 	addMissingDefaults(&resolved, io.Discard)
@@ -498,7 +543,7 @@ func parseConf(contents, path string) (Config, error) {
 }
 
 func parseConfWithOptions(contents, path string, in io.Reader, out io.Writer, options ConfigLoadOptions) (Config, error) {
-	load := configLoadContext{path: path, reader: bufio.NewReader(in), out: out, options: options}
+	load := configLoadContext{path: path, reader: bufferedReader(in), out: out, options: options}
 	return parseConfEntries(contents, load)
 }
 

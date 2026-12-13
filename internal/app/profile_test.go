@@ -1,10 +1,13 @@
 package app
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gofrs/flock"
 )
 
 func TestResolveProfile(t *testing.T) {
@@ -349,6 +352,25 @@ func TestUseDefaultResolvesConfigConflictPerVariable(t *testing.T) {
 	}
 }
 
+func TestUseDefaultPreservesProfilesPresentInOnlyOneConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := defaultConfPath(jsonPath)
+	if err := os.WriteFile(jsonPath, []byte(`{"profiles":{"release":{"action_lock":true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, []byte("PROFILE.local.ACTION_LOCK=true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfigWithIOOptions(jsonPath, strings.NewReader(""), &strings.Builder{}, ConfigLoadOptions{NoInteractive: true, UseDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Profiles["release"].ActionLock || !cfg.Profiles["local"].ActionLock {
+		t.Fatalf("one-sided profile values were lost: %+v", cfg.Profiles)
+	}
+}
+
 func TestLoadConfigAddsDefaultsWhenProfilesObjectIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "config.json")
@@ -384,11 +406,7 @@ func TestConfigPromptsDisabledForNonTerminalInput(t *testing.T) {
 	if err := os.WriteFile(confPath, []byte("PROFILE.default.ACTION_LOCK=true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	inputPath := filepath.Join(dir, "stdin")
-	if err := os.WriteFile(inputPath, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	input, err := os.Open(inputPath)
+	input, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,12 +498,98 @@ func TestLoadConfigReusesReaderAcrossInvalidValueAndConflictPrompts(t *testing.T
 		t.Fatal(err)
 	}
 	var output strings.Builder
-	cfg, err := loadConfigWithIOOptions(jsonPath, strings.NewReader("2\n2\n"), &output, ConfigLoadOptions{})
+	cfg, err := loadConfigWithIOOptions(jsonPath, bufio.NewReaderSize(strings.NewReader("2\n2\n"), 16), &output, ConfigLoadOptions{})
 	if err != nil {
 		t.Fatalf("loadConfigWithIOOptions() error = %v; output: %s", err, output.String())
 	}
 	if !cfg.Profiles["release"].ActionLock {
 		t.Fatal("second prompt should select the JSON value")
+	}
+}
+
+type mutateBeforeRead struct {
+	reader *strings.Reader
+	mutate func()
+}
+
+func (r *mutateBeforeRead) Read(p []byte) (int, error) {
+	if r.mutate != nil {
+		r.mutate()
+		r.mutate = nil
+	}
+	return r.reader.Read(p)
+}
+
+func TestLoadConfigDoesNotWriteWhileAnotherProcessHoldsConfigLock(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := defaultConfPath(jsonPath)
+	jsonData := []byte(`{"profiles":{"default":{"action_lock":false}}}`)
+	confData := []byte("PROFILE.default.ACTION_LOCK=true\n")
+	if err := os.WriteFile(jsonPath, jsonData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, confData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock := flock.New(jsonPath + ".lock")
+	if err := lock.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+
+	_, err := loadConfigWithIOOptions(jsonPath, strings.NewReader("1\n"), &strings.Builder{}, ConfigLoadOptions{})
+	if err == nil || !strings.Contains(err.Error(), "another gh-kamikaze process") {
+		t.Fatalf("expected concurrent-writer refusal, got %v", err)
+	}
+	gotJSON, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotConf, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotJSON) != string(jsonData) || string(gotConf) != string(confData) {
+		t.Fatal("configuration changed while another process held the lock")
+	}
+}
+
+func TestLoadConfigDoesNotOverwriteFilesChangedDuringPrompt(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "config.json")
+	confPath := defaultConfPath(jsonPath)
+	jsonData := []byte(`{"profiles":{"default":{"action_lock":false}}}`)
+	confData := []byte("PROFILE.default.ACTION_LOCK=true\n")
+	updatedConf := []byte("PROFILE.default.ACTION_LOCK=false\nPROFILE.keep.ACTION_LOCK=true\n")
+	if err := os.WriteFile(jsonPath, jsonData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confPath, confData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	input := &mutateBeforeRead{
+		reader: strings.NewReader("1\n"),
+		mutate: func() {
+			if err := os.WriteFile(confPath, updatedConf, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	_, err := loadConfigWithIOOptions(jsonPath, input, &strings.Builder{}, ConfigLoadOptions{})
+	if err == nil || !strings.Contains(err.Error(), "changed while it was being read") {
+		t.Fatalf("expected stale-config refusal, got %v", err)
+	}
+	gotJSON, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotConf, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotJSON) != string(jsonData) || string(gotConf) != string(updatedConf) {
+		t.Fatal("stale config resolution overwrote a newer file")
 	}
 }
 

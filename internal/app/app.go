@@ -304,6 +304,9 @@ func hasLocalActionReferences(ctx context.Context, root string) (bool, error) {
 			continue
 		}
 		contents, err := os.ReadFile(filepath.Join(root, path))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return false, fmt.Errorf("read %s: %w", path, err)
 		}
@@ -587,21 +590,6 @@ func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (stri
 	fmt.Fprintln(a.Out, "Actions Lock completed")
 
 	lockfile := filepath.Join(".github", "workflows", "actions.lock")
-	beforeVerifySHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
-	if err != nil {
-		return "", "", fmt.Errorf("hash Actions Lock output before verification: %w", err)
-	}
-	if _, err := ghOutput(ctx, plan.root, "actions-lock", "--verify"); err != nil {
-		return "", "", fmt.Errorf("verify Actions Lock maintenance output: %w", err)
-	}
-	verifiedLockSHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
-	if err != nil {
-		return "", "", fmt.Errorf("hash Actions Lock output after verification: %w", err)
-	}
-	if strings.TrimSpace(beforeVerifySHA) != strings.TrimSpace(verifiedLockSHA) {
-		return "", "", errors.New("Actions Lock file changed during verification; no commit was made and the branch was preserved")
-	}
-
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "read-tree", "HEAD"); err != nil {
 		return "", "", fmt.Errorf("refresh temporary index after Actions Lock: %w", err)
 	}
@@ -612,8 +600,26 @@ func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (stri
 	if err != nil {
 		return "", "", fmt.Errorf("read staged Actions Lock file: %w", err)
 	}
+
+	if _, err := ghOutput(ctx, plan.root, "actions-lock", "--verify"); err != nil {
+		return "", "", fmt.Errorf("verify Actions Lock maintenance output: %w", err)
+	}
+	verifiedLockSHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
+	if err != nil {
+		return "", "", fmt.Errorf("hash verified Actions Lock file: %w", err)
+	}
 	if strings.TrimSpace(stagedLockSHA) != strings.TrimSpace(verifiedLockSHA) {
 		return "", "", errors.New("staged Actions Lock file differs from the verified file; no commit was made and the branch was preserved")
+	}
+	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", "--quiet", "--", ".github/workflows"); err != nil {
+		return "", "", errors.New("workflow files changed during Actions Lock verification; no commit was made and the branch was preserved")
+	}
+	untrackedWorkflows, err := gitOutput(ctx, plan.root, plan.indexEnv, "ls-files", "--others", "--exclude-standard", "--", ".github/workflows")
+	if err != nil {
+		return "", "", fmt.Errorf("check untracked workflow files after verification: %w", err)
+	}
+	if strings.TrimSpace(untrackedWorkflows) != "" {
+		return "", "", errors.New("workflow files were added during Actions Lock verification; no commit was made and the branch was preserved")
 	}
 
 	tree, err := gitOutput(ctx, plan.root, plan.indexEnv, "write-tree")
@@ -641,17 +647,54 @@ func cleanupEmptyMaintenanceBranch(ctx context.Context, plan runPlan) error {
 	if plan.branchStartSHA == "" {
 		return fmt.Errorf("maintenance produced no changes; switched back to %s but the temporary branch start SHA is unavailable, so %s was preserved", plan.branchNow, plan.branch)
 	}
-	currentSHA, err := gitOutput(ctx, plan.root, nil, "rev-parse", "--verify", gitHeadsPrefix+plan.branch)
+	ref := gitHeadsPrefix + plan.branch
+	currentSHA, err := gitOutput(ctx, plan.root, nil, "rev-parse", "--verify", ref)
 	if err != nil {
 		return fmt.Errorf("maintenance produced no changes; switched back to %s but temporary branch %s could not be verified and was preserved: %w", plan.branchNow, plan.branch, err)
 	}
 	if strings.TrimSpace(currentSHA) != plan.branchStartSHA {
 		return fmt.Errorf("maintenance produced no changes; switched back to %s but temporary branch %s moved after creation and was preserved", plan.branchNow, plan.branch)
 	}
-	if _, err := gitOutput(ctx, plan.root, nil, "branch", "-d", plan.branch); err != nil {
-		return fmt.Errorf("maintenance produced no changes; switched back to %s but temporary branch %s could not be safely deleted and was preserved: %w", plan.branchNow, plan.branch, err)
+	if _, err := gitOutput(ctx, plan.root, nil, "merge-base", "--is-ancestor", plan.branchStartSHA, plan.branchNow); err != nil {
+		return fmt.Errorf("maintenance produced no changes; temporary branch %s is not safely merged into %s and was preserved", plan.branch, plan.branchNow)
+	}
+	checkedOut, err := branchCheckedOutInWorktree(ctx, plan.root, ref)
+	if err != nil {
+		return fmt.Errorf("maintenance produced no changes; could not verify whether %s is checked out in another worktree, so it was preserved: %w", plan.branch, err)
+	}
+	if checkedOut {
+		return fmt.Errorf("maintenance produced no changes; temporary branch %s is checked out in another worktree and was preserved", plan.branch)
+	}
+	if _, err := gitOutput(ctx, plan.root, nil, "update-ref", "-d", ref, plan.branchStartSHA); err != nil {
+		return fmt.Errorf("maintenance produced no changes; temporary branch %s changed before deletion and was preserved: %w", plan.branch, err)
+	}
+	checkedOut, err = branchCheckedOutInWorktree(ctx, plan.root, ref)
+	if err != nil {
+		return fmt.Errorf("maintenance produced no changes; branch %s was deleted but worktree state could not be rechecked: %w", plan.branch, err)
+	}
+	if checkedOut {
+		if _, err := gitOutput(ctx, plan.root, nil, "show-ref", "--verify", "--quiet", ref); err != nil {
+			if _, restoreErr := gitOutput(ctx, plan.root, nil, "update-ref", ref, plan.branchStartSHA); restoreErr != nil {
+				return fmt.Errorf("maintenance produced no changes; branch %s was checked out concurrently and could not be restored: %w", plan.branch, restoreErr)
+			}
+		}
+		return fmt.Errorf("maintenance produced no changes; temporary branch %s became checked out in another worktree and was preserved", plan.branch)
 	}
 	return ErrNoChanges
+}
+
+func branchCheckedOutInWorktree(ctx context.Context, root, ref string) (bool, error) {
+	worktrees, err := gitOutput(ctx, root, nil, "worktree", "list", "--porcelain")
+	if err != nil {
+		return false, fmt.Errorf("list Git worktrees: %w", err)
+	}
+	needle := "branch " + ref
+	for _, line := range strings.Split(worktrees, "\n") {
+		if strings.TrimSpace(line) == needle {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (a *App) commitReviewedSnapshot(ctx context.Context, plan runPlan) error {
@@ -975,21 +1018,24 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 		return fmt.Errorf("no local Git repositories found beneath %s", root)
 	}
 	if opts.ActionLock && !opts.DryRun {
-		for _, repository := range repositories {
-			hasInputs, err := hasActionsLockInputs(repository)
+		if repository := firstRepositoryWithActionsLockInputs(repositories); repository != "" {
+			opts, err = a.prepareBatchOptions(ctx, opts, repository)
 			if err != nil {
-				return fmt.Errorf("inspect Actions Lock inputs in %s: %w", repository, err)
-			}
-			if hasInputs {
-				opts, err = a.prepareBatchOptions(ctx, opts, repository)
-				if err != nil {
-					return err
-				}
-				break
+				return err
 			}
 		}
 	}
 	return a.runRepositories(ctx, opts, repositories)
+}
+
+func firstRepositoryWithActionsLockInputs(repositories []string) string {
+	for _, repository := range repositories {
+		hasInputs, err := hasActionsLockInputs(repository)
+		if err == nil && hasInputs {
+			return repository
+		}
+	}
+	return ""
 }
 
 func localRepositoryRoot() (string, error) {
