@@ -717,23 +717,33 @@ func workflowUseNodes(jobs *yaml.Node) []*yaml.Node {
 	var nodes []*yaml.Node
 	for i := 1; i < len(jobs.Content); i += 2 {
 		job := jobs.Content[i]
-		if job.Kind != yaml.MappingNode {
+		if job.Kind == yaml.MappingNode {
+			nodes = append(nodes, workflowUsesFromJob(job)...)
+		}
+	}
+	return nodes
+}
+
+func workflowUsesFromJob(job *yaml.Node) []*yaml.Node {
+	var nodes []*yaml.Node
+	if uses := yamlMappingValue(job, "uses"); uses != nil {
+		nodes = append(nodes, uses)
+	}
+	steps := yamlMappingValue(job, "steps")
+	if steps != nil && steps.Kind == yaml.SequenceNode {
+		nodes = append(nodes, workflowUsesFromSteps(steps)...)
+	}
+	return nodes
+}
+
+func workflowUsesFromSteps(steps *yaml.Node) []*yaml.Node {
+	var nodes []*yaml.Node
+	for _, step := range steps.Content {
+		if step.Kind != yaml.MappingNode {
 			continue
 		}
-		if uses := yamlMappingValue(job, "uses"); uses != nil {
+		if uses := yamlMappingValue(step, "uses"); uses != nil {
 			nodes = append(nodes, uses)
-		}
-		steps := yamlMappingValue(job, "steps")
-		if steps == nil || steps.Kind != yaml.SequenceNode {
-			continue
-		}
-		for _, step := range steps.Content {
-			if step.Kind != yaml.MappingNode {
-				continue
-			}
-			if uses := yamlMappingValue(step, "uses"); uses != nil {
-				nodes = append(nodes, uses)
-			}
 		}
 	}
 	return nodes
