@@ -332,18 +332,32 @@ func yamlContainsLocalActionReference(node *yaml.Node) bool {
 	if node == nil {
 		return false
 	}
-	if node.Kind == yaml.MappingNode {
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			key, value := node.Content[i], node.Content[i+1]
-			if key.Value == "uses" && value.Kind == yaml.ScalarNode {
-				ref := strings.TrimSpace(value.Value)
-				if strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "../") {
-					return true
-				}
-			}
+	return yamlMappingHasLocalActionReference(node) ||
+		yamlChildrenContainLocalActionReference(node.Content)
+}
+
+func yamlMappingHasLocalActionReference(node *yaml.Node) bool {
+	if node.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if isLocalActionReference(node.Content[i], node.Content[i+1]) {
+			return true
 		}
 	}
-	for _, child := range node.Content {
+	return false
+}
+
+func isLocalActionReference(key, value *yaml.Node) bool {
+	if key.Value != "uses" || value.Kind != yaml.ScalarNode {
+		return false
+	}
+	ref := strings.TrimSpace(value.Value)
+	return strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "../")
+}
+
+func yamlChildrenContainLocalActionReference(children []*yaml.Node) bool {
+	for _, child := range children {
 		if yamlContainsLocalActionReference(child) {
 			return true
 		}
