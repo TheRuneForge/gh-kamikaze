@@ -698,27 +698,48 @@ func normalizeWorkflowUses(contents string) string {
 		return contents
 	}
 	lines := strings.Split(contents, "\n")
+	replacements := collectWorkflowUseReplacements(lines, jobs)
+	applyWorkflowUseReplacements(lines, replacements)
+	return strings.Join(lines, "\n")
+}
+
+func collectWorkflowUseReplacements(lines []string, jobs *yaml.Node) []workflowUseReplacement {
 	var replacements []workflowUseReplacement
+	for _, node := range workflowUseNodes(jobs) {
+		if replacement, ok := workflowUseReplacementForNode(lines, node); ok {
+			replacements = append(replacements, replacement)
+		}
+	}
+	return replacements
+}
+
+func workflowUseNodes(jobs *yaml.Node) []*yaml.Node {
+	var nodes []*yaml.Node
 	for i := 1; i < len(jobs.Content); i += 2 {
 		job := jobs.Content[i]
 		if job.Kind != yaml.MappingNode {
 			continue
 		}
-		if replacement, ok := workflowUseReplacementForNode(lines, yamlMappingValue(job, "uses")); ok {
-			replacements = append(replacements, replacement)
+		if uses := yamlMappingValue(job, "uses"); uses != nil {
+			nodes = append(nodes, uses)
 		}
 		steps := yamlMappingValue(job, "steps")
 		if steps == nil || steps.Kind != yaml.SequenceNode {
 			continue
 		}
 		for _, step := range steps.Content {
-			if step.Kind == yaml.MappingNode {
-				if replacement, ok := workflowUseReplacementForNode(lines, yamlMappingValue(step, "uses")); ok {
-					replacements = append(replacements, replacement)
-				}
+			if step.Kind != yaml.MappingNode {
+				continue
+			}
+			if uses := yamlMappingValue(step, "uses"); uses != nil {
+				nodes = append(nodes, uses)
 			}
 		}
 	}
+	return nodes
+}
+
+func applyWorkflowUseReplacements(lines []string, replacements []workflowUseReplacement) {
 	sort.Slice(replacements, func(i, j int) bool {
 		if replacements[i].lineIndex != replacements[j].lineIndex {
 			return replacements[i].lineIndex > replacements[j].lineIndex
@@ -729,7 +750,6 @@ func normalizeWorkflowUses(contents string) string {
 		line := lines[replacement.lineIndex]
 		lines[replacement.lineIndex] = line[:replacement.start] + replacement.value + line[replacement.end:]
 	}
-	return strings.Join(lines, "\n")
 }
 
 func yamlMappingValue(node *yaml.Node, key string) *yaml.Node {
