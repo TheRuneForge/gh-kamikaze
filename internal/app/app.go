@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -53,15 +54,15 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	if opts.Quiet {
 		a.Out = io.Discard
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("get working directory: %w", err)
-	}
 	if opts.Profile == "" {
 		opts.Profile = "default"
 	}
 	if opts.All {
 		return a.RunAll(ctx, opts)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("get working directory: %w", err)
 	}
 	return a.runAt(ctx, opts, cwd)
 }
@@ -85,17 +86,17 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if opts.Profile == "" {
 		opts.Profile = "default"
 	}
-	if opts.ActionLock && !opts.skipImporterUpdate && !opts.DryRun {
-		if _, err := ghOutput(ctx, plan.root, "actions-importer", "update"); err != nil {
-			return fmt.Errorf("update Actions Importer extension: %w", err)
-		}
-		fmt.Fprintln(a.Out, "✓ Actions Importer extension updated")
-	}
 	plan, err = prepareRunPlan(ctx, plan, opts)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(plan.indexPath)
+	if plan.runActionsLock && !opts.skipImporterUpdate && !opts.DryRun {
+		if _, err := ghOutput(ctx, plan.root, "actions-importer", "update"); err != nil {
+			return fmt.Errorf("update Actions Importer extension: %w", err)
+		}
+		fmt.Fprintln(a.Out, "\u2713 Actions Importer extension updated")
+	}
 	if strings.TrimSpace(plan.diff) == "" && !plan.runActionsLock {
 		return ErrNoChanges
 	}
@@ -145,11 +146,28 @@ func validateRunSetup(ctx context.Context, cwd string, opts Options) (runPlan, e
 	if remote == "" {
 		remote = "origin"
 	}
+	runActionsLock := opts.ActionLock
+	if runActionsLock {
+		hasInputs, err := hasActionsLockInputs(root)
+		if err != nil {
+			return runPlan{}, fmt.Errorf("inspect Actions Lock inputs: %w", err)
+		}
+		runActionsLock = hasInputs
+	}
+	if !runActionsLock {
+		status, err := gitOutput(ctx, root, nil, "status", "--porcelain", "--untracked-files=all")
+		if err != nil {
+			return runPlan{}, fmt.Errorf("check working tree changes: %w", err)
+		}
+		if strings.TrimSpace(status) == "" {
+			return runPlan{}, ErrNoChanges
+		}
+	}
 	base, ahead, err := resolveRunBase(ctx, root, remote, branch, opts.Base)
 	if err != nil {
 		return runPlan{}, err
 	}
-	return runPlan{root: root, branchNow: branch, base: base, remote: remote, localCommitsAhead: ahead}, nil
+	return runPlan{root: root, branchNow: branch, base: base, remote: remote, localCommitsAhead: ahead, runActionsLock: runActionsLock}, nil
 }
 
 func resolveRunBase(ctx context.Context, root, remote, branchNow, requested string) (string, int, error) {
@@ -239,8 +257,40 @@ func validateTrackingBase(ctx context.Context, root, remote, base, branchNow str
 	return ahead, nil
 }
 
+func hasActionsLockInputs(root string) (bool, error) {
+	lockfile := filepath.Join(root, ".github", "workflows", "actions.lock")
+	if _, err := os.Stat(lockfile); err == nil {
+		return true, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	workflowDir := filepath.Join(root, ".github", "workflows")
+	found := false
+	err := filepath.WalkDir(workflowDir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".yml", ".yaml":
+			found = true
+			return fs.SkipAll
+		default:
+			return nil
+		}
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return found, nil
+}
+
 func prepareRunPlan(ctx context.Context, plan runPlan, opts Options) (runPlan, error) {
-	plan.runActionsLock = opts.ActionLock
 	tmp, err := os.CreateTemp("", "gh-kamikaze-index-*")
 	if err != nil {
 		return runPlan{}, fmt.Errorf("create temporary index: %w", err)
@@ -348,7 +398,7 @@ func validateTargetBranch(ctx context.Context, root, current, remote, message, r
 
 func (a *App) printRunDryRun(ctx context.Context, plan runPlan, opts Options) error {
 	fmt.Fprintf(a.Out, "Dry run — no repository changes made\n\nProfile: %s\nBase:   %s\nRemote: %s\nBranch: %s\n", opts.Profile, plan.base, plan.remote, plan.branch)
-	if opts.ActionLock {
+	if plan.runActionsLock {
 		fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
 		fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
 	}
@@ -387,14 +437,14 @@ func (a *App) confirmRun(plan runPlan, opts Options) error {
 }
 
 func (a *App) executeRunPlan(ctx context.Context, plan runPlan, opts Options) error {
-	if _, err := gitOutput(ctx, plan.root, nil, "switch", "-c", plan.branch); err != nil {
-		return fmt.Errorf("create branch (your changes remain on %s): %w", plan.branchNow, err)
-	}
 	branchStartSHA, err := gitOutput(ctx, plan.root, nil, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return fmt.Errorf("record temporary branch start: %w", err)
 	}
 	plan.branchStartSHA = strings.TrimSpace(branchStartSHA)
+	if _, err := gitOutput(ctx, plan.root, nil, "switch", "-c", plan.branch, plan.branchStartSHA); err != nil {
+		return fmt.Errorf("create branch (your changes remain on %s): %w", plan.branchNow, err)
+	}
 	if plan.runActionsLock {
 		var err error
 		plan.diff, plan.changedPathRecords, err = a.runActionsLockMaintenance(ctx, plan)
@@ -424,16 +474,38 @@ func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (stri
 	if _, err := ghOutput(ctx, plan.root, "actions-lock"); err != nil {
 		return "", "", fmt.Errorf("Actions Lock failed on %s; branch and working tree are preserved: %w", plan.branch, err)
 	}
-	fmt.Fprintln(a.Out, "✓ Actions Lock completed")
+	fmt.Fprintln(a.Out, "Actions Lock completed")
+
+	lockfile := filepath.Join(".github", "workflows", "actions.lock")
+	beforeVerifySHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
+	if err != nil {
+		return "", "", fmt.Errorf("hash Actions Lock output before verification: %w", err)
+	}
+	if _, err := ghOutput(ctx, plan.root, "actions-lock", "--verify"); err != nil {
+		return "", "", fmt.Errorf("verify Actions Lock maintenance output: %w", err)
+	}
+	verifiedLockSHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
+	if err != nil {
+		return "", "", fmt.Errorf("hash Actions Lock output after verification: %w", err)
+	}
+	if strings.TrimSpace(beforeVerifySHA) != strings.TrimSpace(verifiedLockSHA) {
+		return "", "", errors.New("Actions Lock file changed during verification; no commit was made and the branch was preserved")
+	}
+
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "read-tree", "HEAD"); err != nil {
 		return "", "", fmt.Errorf("refresh temporary index after Actions Lock: %w", err)
 	}
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "add", "-A"); err != nil {
 		return "", "", fmt.Errorf("stage maintenance snapshot: %w", err)
 	}
-	if _, err := ghOutput(ctx, plan.root, "actions-lock", "--verify"); err != nil {
-		return "", "", fmt.Errorf("verify Actions Lock maintenance output: %w", err)
+	stagedLockSHA, err := gitOutput(ctx, plan.root, plan.indexEnv, "rev-parse", ":"+filepath.ToSlash(lockfile))
+	if err != nil {
+		return "", "", fmt.Errorf("read staged Actions Lock file: %w", err)
 	}
+	if strings.TrimSpace(stagedLockSHA) != strings.TrimSpace(verifiedLockSHA) {
+		return "", "", errors.New("staged Actions Lock file differs from the verified file; no commit was made and the branch was preserved")
+	}
+
 	tree, err := gitOutput(ctx, plan.root, plan.indexEnv, "write-tree")
 	if err != nil {
 		return "", "", fmt.Errorf("record Actions Lock snapshot: %w", err)
@@ -459,8 +531,15 @@ func cleanupEmptyMaintenanceBranch(ctx context.Context, plan runPlan) error {
 	if plan.branchStartSHA == "" {
 		return fmt.Errorf("maintenance produced no changes; switched back to %s but the temporary branch start SHA is unavailable, so %s was preserved", plan.branchNow, plan.branch)
 	}
-	if _, err := gitOutput(ctx, plan.root, nil, "update-ref", "-d", gitHeadsPrefix+plan.branch, plan.branchStartSHA); err != nil {
-		return fmt.Errorf("maintenance produced no changes; switched back to %s but temporary branch %s moved after creation and was preserved: %w", plan.branchNow, plan.branch, err)
+	currentSHA, err := gitOutput(ctx, plan.root, nil, "rev-parse", "--verify", gitHeadsPrefix+plan.branch)
+	if err != nil {
+		return fmt.Errorf("maintenance produced no changes; switched back to %s but temporary branch %s could not be verified and was preserved: %w", plan.branchNow, plan.branch, err)
+	}
+	if strings.TrimSpace(currentSHA) != plan.branchStartSHA {
+		return fmt.Errorf("maintenance produced no changes; switched back to %s but temporary branch %s moved after creation and was preserved", plan.branchNow, plan.branch)
+	}
+	if _, err := gitOutput(ctx, plan.root, nil, "branch", "-d", plan.branch); err != nil {
+		return fmt.Errorf("maintenance produced no changes; switched back to %s but temporary branch %s could not be safely deleted and was preserved: %w", plan.branchNow, plan.branch, err)
 	}
 	return ErrNoChanges
 }
@@ -534,7 +613,7 @@ const (
 func verifyMaintenanceSnapshot(ctx context.Context, root, reviewedTree, maintenanceTree string) error {
 	reviewedTree = strings.TrimSpace(reviewedTree)
 	maintenanceTree = strings.TrimSpace(maintenanceTree)
-	changed, err := gitOutput(ctx, root, nil, "diff", gitDiffNameOnly, "-z", reviewedTree, maintenanceTree)
+	changed, err := gitOutput(ctx, root, nil, "diff", "--no-renames", gitDiffNameOnly, "-z", reviewedTree, maintenanceTree)
 	if err != nil {
 		return fmt.Errorf("compare reviewed and maintenance trees: %w", err)
 	}
@@ -591,6 +670,13 @@ func readGitTreeEntry(ctx context.Context, root, tree, path string) (string, str
 	return fields[0], fields[1], nil
 }
 
+type workflowUseReplacement struct {
+	lineIndex int
+	start     int
+	end       int
+	value     string
+}
+
 func normalizeWorkflowUses(contents string) string {
 	var document yaml.Node
 	if err := yaml.Unmarshal([]byte(contents), &document); err != nil || len(document.Content) == 0 {
@@ -601,21 +687,36 @@ func normalizeWorkflowUses(contents string) string {
 		return contents
 	}
 	lines := strings.Split(contents, "\n")
+	var replacements []workflowUseReplacement
 	for i := 1; i < len(jobs.Content); i += 2 {
 		job := jobs.Content[i]
 		if job.Kind != yaml.MappingNode {
 			continue
 		}
-		normalizeWorkflowUseNode(lines, yamlMappingValue(job, "uses"))
+		if replacement, ok := workflowUseReplacementForNode(lines, yamlMappingValue(job, "uses")); ok {
+			replacements = append(replacements, replacement)
+		}
 		steps := yamlMappingValue(job, "steps")
 		if steps == nil || steps.Kind != yaml.SequenceNode {
 			continue
 		}
 		for _, step := range steps.Content {
 			if step.Kind == yaml.MappingNode {
-				normalizeWorkflowUseNode(lines, yamlMappingValue(step, "uses"))
+				if replacement, ok := workflowUseReplacementForNode(lines, yamlMappingValue(step, "uses")); ok {
+					replacements = append(replacements, replacement)
+				}
 			}
 		}
+	}
+	sort.Slice(replacements, func(i, j int) bool {
+		if replacements[i].lineIndex != replacements[j].lineIndex {
+			return replacements[i].lineIndex > replacements[j].lineIndex
+		}
+		return replacements[i].start > replacements[j].start
+	})
+	for _, replacement := range replacements {
+		line := lines[replacement.lineIndex]
+		lines[replacement.lineIndex] = line[:replacement.start] + replacement.value + line[replacement.end:]
 	}
 	return strings.Join(lines, "\n")
 }
@@ -632,16 +733,16 @@ func yamlMappingValue(node *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-func normalizeWorkflowUseNode(lines []string, node *yaml.Node) {
+func workflowUseReplacementForNode(lines []string, node *yaml.Node) (workflowUseReplacement, bool) {
 	if node == nil || node.Kind != yaml.ScalarNode || !strings.Contains(node.Value, "@") || node.Line < 1 || node.Line > len(lines) {
-		return
+		return workflowUseReplacement{}, false
 	}
 	lineIndex := node.Line - 1
 	line := lines[lineIndex]
 	start := node.Column - 1
 	end := yamlScalarEnd(line, start)
 	if start < 0 || end <= start || end > len(line) {
-		return
+		return workflowUseReplacement{}, false
 	}
 	raw := line[start:end]
 	value := raw
@@ -652,13 +753,13 @@ func normalizeWorkflowUseNode(lines []string, node *yaml.Node) {
 	}
 	at := strings.LastIndex(value, "@")
 	if at < 0 {
-		return
+		return workflowUseReplacement{}, false
 	}
 	normalized := value[:at+1] + "<ACTION_VERSION>"
 	if quote != 0 {
 		normalized = string(quote) + normalized + string(quote)
 	}
-	lines[lineIndex] = line[:start] + normalized + line[end:]
+	return workflowUseReplacement{lineIndex: lineIndex, start: start, end: end, value: normalized}, true
 }
 
 func yamlScalarEnd(line string, start int) int {
@@ -686,7 +787,7 @@ func quotedYAMLScalarEnd(line string, start int, quote byte) int {
 
 func plainYAMLScalarEnd(line string, start int) int {
 	for i := start; i < len(line); i++ {
-		if line[i] == ' ' || line[i] == '\t' || line[i] == '#' {
+		if line[i] == ' ' || line[i] == '\t' || line[i] == '#' || line[i] == ',' || line[i] == '}' || line[i] == ']' {
 			return i
 		}
 	}
@@ -708,9 +809,20 @@ func (a *App) RunAll(ctx context.Context, opts Options) error {
 	if len(repositories) == 0 {
 		return fmt.Errorf("no local Git repositories found beneath %s", root)
 	}
-	opts, err = a.prepareBatchOptions(ctx, opts, repositories[0])
-	if err != nil {
-		return err
+	if opts.ActionLock && !opts.DryRun {
+		for _, repository := range repositories {
+			hasInputs, err := hasActionsLockInputs(repository)
+			if err != nil {
+				return fmt.Errorf("inspect Actions Lock inputs in %s: %w", repository, err)
+			}
+			if hasInputs {
+				opts, err = a.prepareBatchOptions(ctx, opts, repository)
+				if err != nil {
+					return err
+				}
+				break
+			}
+		}
 	}
 	return a.runRepositories(ctx, opts, repositories)
 }

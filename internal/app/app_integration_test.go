@@ -39,13 +39,43 @@ func runFixtureGH(args []string) int {
 			return 2
 		}
 	}
-	if len(args) < 2 {
-		fmt.Fprintf(os.Stderr, "unexpected gh args: %s\n", strings.Join(args, " "))
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "unexpected empty gh command")
 		return 2
 	}
-	switch strings.Join(args[:2], " ") {
+	command := args[0]
+	if len(args) >= 2 {
+		command = strings.Join(args[:2], " ")
+	}
+	switch command {
 	case "auth status":
 		fmt.Println("Logged in")
+	case "actions-importer update":
+		fmt.Println("Actions Importer updated")
+	case "actions-lock":
+		if content := os.Getenv("GH_ACTIONS_LOCK_CONTENT"); content != "" {
+			path := filepath.Join(".github", "workflows", "actions.lock")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+		}
+	case "actions-lock --verify":
+		if os.Getenv("GH_FAIL_ACTIONS_LOCK_VERIFY") == "1" {
+			fmt.Fprintln(os.Stderr, "simulated Actions Lock verification failure")
+			return 1
+		}
+		if os.Getenv("GH_MUTATE_LOCK_DURING_VERIFY") == "1" {
+			path := filepath.Join(".github", "workflows", "actions.lock")
+			if err := os.WriteFile(path, []byte("mutated during verification\n"), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+		}
 	case "pr create":
 		fmt.Println("https://github.com/acme/demo/pull/42")
 	case "pr merge":
@@ -480,6 +510,134 @@ func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
 	}
 }
 
+func prepareActionsLockFixture(t *testing.T, repo string) {
+	t.Helper()
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	lockfile := filepath.Join(repo, ".github", "workflows", "actions.lock")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\\njobs:\\n  test:\\n    steps:\\n      - uses: actions/checkout@v1\\n")
+	writeFile(t, lockfile, "version: v0.0.3\\n")
+}
+
+func TestRunActionsLockCommitsExactlyTheVerifiedLockfile(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	prepareActionsLockFixture(t, repo)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	logPath := filepath.Join(t.TempDir(), "gh.log")
+	t.Setenv("GH_LOG", logPath)
+	verifiedContent := "version: v0.0.3\\ndependencies: {}\\n"
+	t.Setenv("GH_ACTIONS_LOCK_CONTENT", verifiedContent)
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	if err := a.runAt(context.Background(), Options{ActionLock: true, Yes: true, Remote: "origin", NoAutoMerge: true}, repo); err != nil {
+		t.Fatalf("runAt() error: %v\\n%s", err, output.String())
+	}
+	committed, err := runGit(repo, "show", "HEAD:.github/workflows/actions.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if committed != verifiedContent {
+		t.Fatalf("committed lockfile = %q, want verified bytes %q", committed, verifiedContent)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := string(log)
+	verifyAt := strings.Index(commands, "actions-lock --verify")
+	prAt := strings.Index(commands, "pr create")
+	if verifyAt < 0 || prAt < 0 || verifyAt > prAt {
+		t.Fatalf("expected verification before PR creation; gh log: %s", commands)
+	}
+}
+
+func TestRunActionsLockVerificationFailurePreservesBranchWithoutCommit(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	prepareActionsLockFixture(t, repo)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	logPath := filepath.Join(t.TempDir(), "gh.log")
+	t.Setenv("GH_LOG", logPath)
+	t.Setenv("GH_ACTIONS_LOCK_CONTENT", "version: v0.0.3\\ndependencies: {}\\n")
+	t.Setenv("GH_FAIL_ACTIONS_LOCK_VERIFY", "1")
+	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err := a.runAt(context.Background(), Options{ActionLock: true, Yes: true, Remote: "origin", NoAutoMerge: true}, repo)
+	if err == nil || !strings.Contains(err.Error(), "verify Actions Lock") {
+		t.Fatalf("runAt() error = %v, want Actions Lock verification failure", err)
+	}
+	if got := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD")); got != startSHA {
+		t.Fatalf("HEAD moved to %s; verification failure must not commit", got)
+	}
+	if branch := strings.TrimSpace(mustGit(t, repo, "branch", "--show-current")); !strings.HasPrefix(branch, "kamikaze/") {
+		t.Fatalf("temporary branch %q was not preserved", branch)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "pr create") {
+		t.Fatalf("PR was created after verification failed: %s", log)
+	}
+}
+
+func TestRunActionsLockRejectsLockfileMutationDuringVerification(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	prepareActionsLockFixture(t, repo)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	logPath := filepath.Join(t.TempDir(), "gh.log")
+	t.Setenv("GH_LOG", logPath)
+	t.Setenv("GH_ACTIONS_LOCK_CONTENT", "version: v0.0.3\\ndependencies: {}\\n")
+	t.Setenv("GH_MUTATE_LOCK_DURING_VERIFY", "1")
+	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err := a.runAt(context.Background(), Options{ActionLock: true, Yes: true, Remote: "origin", NoAutoMerge: true}, repo)
+	if err == nil || !strings.Contains(err.Error(), "changed during verification") {
+		t.Fatalf("runAt() error = %v, want lockfile mutation detection", err)
+	}
+	if got := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD")); got != startSHA {
+		t.Fatalf("HEAD moved to %s; mutated lockfile must not be committed", got)
+	}
+	if branch := strings.TrimSpace(mustGit(t, repo, "branch", "--show-current")); !strings.HasPrefix(branch, "kamikaze/") {
+		t.Fatalf("temporary branch %q was not preserved", branch)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "pr create") {
+		t.Fatalf("PR was created after lockfile mutation: %s", log)
+	}
+}
+
+func TestRunSkipsActionsLockWhenNoWorkflowInputsOrLockfileExist(t *testing.T) {
+	repo, _, bin := setupFixture(t)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	logPath := filepath.Join(t.TempDir(), "gh.log")
+	t.Setenv("GH_LOG", logPath)
+	mustGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
+
+	var output strings.Builder
+	a := &App{In: strings.NewReader(""), Out: &output}
+	err := a.runAt(context.Background(), Options{ActionLock: true, Yes: true, Remote: "origin", NoAutoMerge: true}, repo)
+	if err != ErrNoChanges {
+		t.Fatalf("runAt() error = %v, want ErrNoChanges", err)
+	}
+	log, readErr := os.ReadFile(logPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if strings.Contains(string(log), "actions-importer update") || strings.Contains(string(log), "actions-lock") {
+		t.Fatalf("Actions Lock ran without workflow inputs: %s", log)
+	}
+}
+
 func TestRunCleanRepositorySkipsAICommitMessageGeneration(t *testing.T) {
 	repo, _, bin := setupFixture(t)
 	oldWD, err := os.Getwd()
@@ -493,6 +651,7 @@ func TestRunCleanRepositorySkipsAICommitMessageGeneration(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	claudeLog := filepath.Join(t.TempDir(), "claude.log")
 	t.Setenv("CLAUDE_LOG", claudeLog)
+	mustGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
 
 	var output strings.Builder
 	a := &App{In: strings.NewReader(""), Out: &output}
@@ -559,6 +718,46 @@ func TestCleanupEmptyMaintenanceBranchDeletesUnchangedTip(t *testing.T) {
 	}
 	if _, err := runGit(repo, "show-ref", "--verify", "--quiet", gitHeadsPrefix+branch); err == nil {
 		t.Fatal("unchanged temporary branch was not deleted")
+	}
+}
+
+func TestVerifyMaintenanceSnapshotRejectsRenameIntoActionsLock(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	writeFile(t, filepath.Join(repo, "README.md"), "reviewed\\n")
+	mustGit(t, repo, "add", "-A")
+	mustGit(t, repo, "commit", "-m", "test: create reviewed snapshot")
+	reviewedTree := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD^{tree}"))
+	mustGit(t, repo, "rm", "README.md")
+	lockfile := filepath.Join(repo, ".github", "workflows", "actions.lock")
+	if err := os.MkdirAll(filepath.Dir(lockfile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, lockfile, "version: v0.0.3\\n")
+	mustGit(t, repo, "add", "-A")
+	maintenanceTree := strings.TrimSpace(mustGit(t, repo, "write-tree"))
+	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {
+		t.Fatal("renaming an unrelated file into actions.lock should be rejected")
+	}
+}
+
+func TestCleanupEmptyMaintenanceBranchPreservesBranchCheckedOutInOtherWorktree(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	originalBranch := strings.TrimSpace(mustGit(t, repo, "branch", "--show-current"))
+	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+	branch := "kamikaze/maintenance"
+	mustGit(t, repo, "branch", branch)
+	otherWorktree := filepath.Join(t.TempDir(), "other-worktree")
+	mustGit(t, repo, "worktree", "add", otherWorktree, branch)
+
+	err := cleanupEmptyMaintenanceBranch(context.Background(), runPlan{
+		root: repo, branchNow: originalBranch, branch: branch, branchStartSHA: startSHA,
+	})
+	if err == nil {
+		t.Fatal("cleanup should preserve a branch checked out in another worktree")
+	}
+	retainedSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", gitHeadsPrefix+branch))
+	if retainedSHA != startSHA {
+		t.Fatalf("retained branch SHA = %q, want %q", retainedSHA, startSHA)
 	}
 }
 

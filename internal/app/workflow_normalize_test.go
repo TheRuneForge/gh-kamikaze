@@ -36,3 +36,11 @@ func TestNormalizeWorkflowUsesIgnoresRunScriptText(t *testing.T) {
 		t.Fatalf("normalizeWorkflowUses() mismatch:\n got: %q\nwant: %q", got, want)
 	}
 }
+
+func TestNormalizeWorkflowUsesHandlesMultipleFlowScalarsOnOneLine(t *testing.T) {
+	input := "jobs: {one: {uses: owner/first@v1, id: first}, two: {uses: owner/second@v2, id: second}}\n"
+	want := "jobs: {one: {uses: owner/first@<ACTION_VERSION>, id: first}, two: {uses: owner/second@<ACTION_VERSION>, id: second}}\n"
+	if got := normalizeWorkflowUses(input); got != want {
+		t.Fatalf("normalizeWorkflowUses() mismatch:\n got: %q\nwant: %q", got, want)
+	}
+}
