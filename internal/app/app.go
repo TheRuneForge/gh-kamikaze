@@ -303,7 +303,11 @@ func hasLocalActionReferences(ctx context.Context, root string) (bool, error) {
 		if path == "" || !isActionsLockYAML(path) {
 			continue
 		}
-		contents, err := os.ReadFile(filepath.Join(root, path))
+		filename, err := repositoryFilePath(root, path)
+		if err != nil {
+			return false, fmt.Errorf("resolve repository file %q: %w", path, err)
+		}
+		contents, err := os.ReadFile(filename)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -319,6 +323,37 @@ func hasLocalActionReferences(ctx context.Context, root string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func repositoryFilePath(root, path string) (string, error) {
+	if !filepath.IsLocal(path) {
+		return "", errors.New("path is not a local repository path")
+	}
+	absoluteRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve repository root: %w", err)
+	}
+	clean := filepath.Clean(path)
+	filename := filepath.Join(absoluteRoot, clean)
+	relative, err := filepath.Rel(absoluteRoot, filename)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", errors.New("path escapes the repository root")
+	}
+	current := absoluteRoot
+	for _, component := range strings.Split(clean, string(filepath.Separator)) {
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("inspect repository path component: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("path traverses a symbolic link")
+		}
+	}
+	return filename, nil
 }
 
 func isActionsLockYAML(path string) bool {
@@ -601,62 +636,91 @@ func (a *App) executeRunPlan(ctx context.Context, plan runPlan, opts Options) er
 }
 
 func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (string, string, error) {
-	if _, err := ghOutput(ctx, plan.root, "actions-lock"); err != nil {
-		return "", "", fmt.Errorf("Actions Lock failed on %s; branch and working tree are preserved: %w", plan.branch, err)
+	if err := runActionsLockTool(ctx, plan, a.Out); err != nil {
+		return "", "", err
 	}
-	fmt.Fprintln(a.Out, "Actions Lock completed")
-	if err := restoreWorkflowUseComments(ctx, plan.root, plan.reviewedTree); err != nil {
-		return "", "", fmt.Errorf("preserve workflow comments after Actions Lock: %w", err)
-	}
-
 	lockfile := filepath.Join(".github", "workflows", "actions.lock")
+	stagedLockSHA, lockMissing, err := captureStagedLockfile(ctx, plan, lockfile)
+	if err != nil {
+		return "", "", err
+	}
+	if err := verifyStagedLockfile(ctx, plan, lockfile, stagedLockSHA, lockMissing); err != nil {
+		return "", "", err
+	}
+	if err := verifyWorkflowFilesUnchanged(ctx, plan); err != nil {
+		return "", "", err
+	}
+	return buildMaintenanceDiff(ctx, plan)
+}
+
+func runActionsLockTool(ctx context.Context, plan runPlan, output io.Writer) error {
+	if _, err := ghOutput(ctx, plan.root, "actions-lock"); err != nil {
+		return fmt.Errorf("Actions Lock failed on %s; branch and working tree are preserved: %w", plan.branch, err)
+	}
+	fmt.Fprintln(output, "Actions Lock completed")
+	if err := restoreWorkflowUseComments(ctx, plan.root, plan.reviewedTree); err != nil {
+		return fmt.Errorf("preserve workflow comments after Actions Lock: %w", err)
+	}
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "read-tree", "HEAD"); err != nil {
-		return "", "", fmt.Errorf("refresh temporary index after Actions Lock: %w", err)
+		return fmt.Errorf("refresh temporary index after Actions Lock: %w", err)
 	}
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "add", "-A"); err != nil {
-		return "", "", fmt.Errorf("stage maintenance snapshot: %w", err)
+		return fmt.Errorf("stage maintenance snapshot: %w", err)
 	}
-	lockPath := filepath.ToSlash(lockfile)
-	stagedLockSHA, lockErr := gitOutput(ctx, plan.root, plan.indexEnv, "rev-parse", ":"+lockPath)
-	lockMissing := false
-	if lockErr != nil {
-		if _, statErr := os.Stat(filepath.Join(plan.root, lockfile)); !errors.Is(statErr, os.ErrNotExist) {
-			return "", "", fmt.Errorf("read staged Actions Lock file: %w", lockErr)
-		}
-		stagedEntry, entryErr := gitOutput(ctx, plan.root, plan.indexEnv, gitLsFilesCommand, "--stage", "--", lockPath)
-		if entryErr != nil || strings.TrimSpace(stagedEntry) != "" {
-			return "", "", fmt.Errorf("Actions Lock file is absent from the working tree but remains in the staged index: %w", lockErr)
-		}
-		lockMissing = true
-	}
+	return nil
+}
 
+func captureStagedLockfile(ctx context.Context, plan runPlan, lockfile string) (string, bool, error) {
+	lockPath := filepath.ToSlash(lockfile)
+	stagedLockSHA, err := gitOutput(ctx, plan.root, plan.indexEnv, "rev-parse", ":"+lockPath)
+	if err == nil {
+		return strings.TrimSpace(stagedLockSHA), false, nil
+	}
+	if _, statErr := os.Stat(filepath.Join(plan.root, lockfile)); !errors.Is(statErr, os.ErrNotExist) {
+		return "", false, fmt.Errorf("read staged Actions Lock file: %w", err)
+	}
+	stagedEntry, entryErr := gitOutput(ctx, plan.root, plan.indexEnv, gitLsFilesCommand, "--stage", "--", lockPath)
+	if entryErr != nil || strings.TrimSpace(stagedEntry) != "" {
+		return "", false, fmt.Errorf("Actions Lock file is absent from the working tree but remains in the staged index: %w", err)
+	}
+	return "", true, nil
+}
+
+func verifyStagedLockfile(ctx context.Context, plan runPlan, lockfile, stagedLockSHA string, lockMissing bool) error {
 	if _, err := ghOutput(ctx, plan.root, "actions-lock", "--verify"); err != nil {
-		return "", "", fmt.Errorf("verify Actions Lock maintenance output: %w", err)
+		return fmt.Errorf("verify Actions Lock maintenance output: %w", err)
 	}
 	if lockMissing {
 		if _, err := os.Stat(filepath.Join(plan.root, lockfile)); !errors.Is(err, os.ErrNotExist) {
-			return "", "", errors.New("Actions Lock file reappeared during verification; no commit was made and the branch was preserved")
+			return errors.New("Actions Lock file reappeared during verification; no commit was made and the branch was preserved")
 		}
-	} else {
-		verifiedLockSHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
-		if err != nil {
-			return "", "", fmt.Errorf("hash verified Actions Lock file: %w", err)
-		}
-		if strings.TrimSpace(stagedLockSHA) != strings.TrimSpace(verifiedLockSHA) {
-			return "", "", errors.New("staged Actions Lock file differs from the verified file; no commit was made and the branch was preserved")
-		}
+		return nil
 	}
+	verifiedLockSHA, err := gitOutput(ctx, plan.root, nil, "hash-object", lockfile)
+	if err != nil {
+		return fmt.Errorf("hash verified Actions Lock file: %w", err)
+	}
+	if strings.TrimSpace(stagedLockSHA) != strings.TrimSpace(verifiedLockSHA) {
+		return errors.New("staged Actions Lock file differs from the verified file; no commit was made and the branch was preserved")
+	}
+	return nil
+}
+
+func verifyWorkflowFilesUnchanged(ctx context.Context, plan runPlan) error {
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitQuietFlag, "--", ".github/workflows"); err != nil {
-		return "", "", errors.New("workflow files changed during Actions Lock verification; no commit was made and the branch was preserved")
+		return errors.New("workflow files changed during Actions Lock verification; no commit was made and the branch was preserved")
 	}
 	untrackedWorkflows, err := gitOutput(ctx, plan.root, plan.indexEnv, gitLsFilesCommand, "--others", "--exclude-standard", "--", ".github/workflows")
 	if err != nil {
-		return "", "", fmt.Errorf("check untracked workflow files after verification: %w", err)
+		return fmt.Errorf("check untracked workflow files after verification: %w", err)
 	}
 	if strings.TrimSpace(untrackedWorkflows) != "" {
-		return "", "", errors.New("workflow files were added during Actions Lock verification; no commit was made and the branch was preserved")
+		return errors.New("workflow files were added during Actions Lock verification; no commit was made and the branch was preserved")
 	}
+	return nil
+}
 
+func buildMaintenanceDiff(ctx context.Context, plan runPlan) (string, string, error) {
 	tree, err := gitOutput(ctx, plan.root, plan.indexEnv, "write-tree")
 	if err != nil {
 		return "", "", fmt.Errorf("record Actions Lock snapshot: %w", err)

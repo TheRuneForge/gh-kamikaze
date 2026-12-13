@@ -267,6 +267,27 @@ func TestValidateRunChangesRejectsLocalActionMigration(t *testing.T) {
 	}
 }
 
+func TestRepositoryFilePathRejectsTraversalAndSymlinks(t *testing.T) {
+	root := t.TempDir()
+	if _, err := repositoryFilePath(root, "../outside.yml"); err == nil {
+		t.Fatal("repositoryFilePath should reject parent-directory traversal")
+	}
+	outside := filepath.Join(t.TempDir(), "outside.yml")
+	if err := os.WriteFile(outside, []byte("name: outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repositoryFilePath(root, filepath.Join(".github", "workflows", "ci.yml")); err == nil {
+		t.Fatal("repositoryFilePath should reject a symlinked workflow file")
+	}
+}
+
 func TestValidateRunChangesAllowsLocalReusableWorkflow(t *testing.T) {
 	repo, _, _ := setupFixture(t)
 	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
