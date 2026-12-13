@@ -391,7 +391,7 @@ func isLocalActionReference(key, value *yaml.Node, root string) bool {
 		return false
 	}
 	ref := strings.TrimSpace(value.Value)
-	if !strings.HasPrefix(ref, "./") && !strings.HasPrefix(ref, "../") {
+	if !strings.HasPrefix(ref, "./") || !filepath.IsLocal(filepath.FromSlash(ref)) {
 		return false
 	}
 	if strings.HasSuffix(strings.ToLower(ref), ".yml") || strings.HasSuffix(strings.ToLower(ref), ".yaml") {
