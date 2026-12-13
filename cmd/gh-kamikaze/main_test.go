@@ -53,3 +53,15 @@ func TestCustomFilesystemPathsAreNotAccepted(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigInitHelpReturnsSuccess(t *testing.T) {
+	if err := run([]string{"config", "init", "--help"}); err != nil {
+		t.Fatalf("config init help should succeed, got %v", err)
+	}
+}
+
+func TestConfigInitRejectsUnexpectedArguments(t *testing.T) {
+	if err := run([]string{"config", "init", "unexpected"}); err == nil {
+		t.Fatal("config init should reject unexpected arguments")
+	}
+}
