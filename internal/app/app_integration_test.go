@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,21 +24,9 @@ func TestMain(m *testing.M) {
 }
 
 func runFixtureGH(args []string) int {
-	if logPath := os.Getenv("GH_LOG"); logPath != "" {
-		log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 2
-		}
-		if _, err := fmt.Fprintln(log, strings.Join(args, " ")); err != nil {
-			_ = log.Close()
-			fmt.Fprintln(os.Stderr, err)
-			return 2
-		}
-		if err := log.Close(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 2
-		}
+	if err := logFixtureGHCommand(args); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
 	}
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "unexpected empty gh command")
@@ -47,47 +36,82 @@ func runFixtureGH(args []string) int {
 	if len(args) >= 2 {
 		command = strings.Join(args[:2], " ")
 	}
+	return dispatchFixtureGH(command, args)
+}
+
+func logFixtureGHCommand(args []string) error {
+	logPath := os.Getenv("GH_LOG")
+	if logPath == "" {
+		return nil
+	}
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	_, err = fmt.Fprintln(log, strings.Join(args, " "))
+	return err
+}
+
+func dispatchFixtureGH(command string, args []string) int {
 	switch command {
 	case "auth status":
 		fmt.Println("Logged in")
 	case "actions-importer update":
 		fmt.Println("Actions Importer updated")
 	case "actions-lock":
-		if content := os.Getenv("GH_ACTIONS_LOCK_CONTENT"); content != "" {
-			path := filepath.Join(".github", "workflows", "actions.lock")
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 2
-			}
-			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 2
-			}
-		}
+		return runFixtureActionsLock()
 	case "actions-lock --verify":
-		if os.Getenv("GH_FAIL_ACTIONS_LOCK_VERIFY") == "1" {
-			fmt.Fprintln(os.Stderr, "simulated Actions Lock verification failure")
-			return 1
-		}
-		if os.Getenv("GH_MUTATE_LOCK_DURING_VERIFY") == "1" {
-			path := filepath.Join(".github", "workflows", "actions.lock")
-			if err := os.WriteFile(path, []byte("mutated during verification\n"), 0o644); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 2
-			}
-		}
+		return verifyFixtureActionsLock()
 	case "pr create":
 		fmt.Println("https://github.com/acme/demo/pull/42")
 	case "pr merge":
-		if os.Getenv("GH_FAIL_MERGE") == "1" {
-			fmt.Fprintln(os.Stderr, "simulated merge setup failure")
-			return 1
-		}
-		fmt.Println("Auto-merge enabled")
+		return runFixturePRMerge()
 	default:
-		fmt.Fprintf(os.Stderr, "unexpected gh args: %s\n", strings.Join(args, " "))
+		fmt.Fprintf(os.Stderr, "unexpected gh args: %s\\n", strings.Join(args, " "))
 		return 2
 	}
+	return 0
+}
+
+func runFixtureActionsLock() int {
+	content := os.Getenv("GH_ACTIONS_LOCK_CONTENT")
+	if content == "" {
+		return 0
+	}
+	path := filepath.Join(".github", "workflows", "actions.lock")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	return 0
+}
+
+func verifyFixtureActionsLock() int {
+	if os.Getenv("GH_FAIL_ACTIONS_LOCK_VERIFY") == "1" {
+		fmt.Fprintln(os.Stderr, "simulated Actions Lock verification failure")
+		return 1
+	}
+	if os.Getenv("GH_MUTATE_LOCK_DURING_VERIFY") == "1" {
+		path := filepath.Join(".github", "workflows", "actions.lock")
+		if err := os.WriteFile(path, []byte("mutated during verification\\n"), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+	}
+	return 0
+}
+
+func runFixturePRMerge() int {
+	if os.Getenv("GH_FAIL_MERGE") == "1" {
+		fmt.Fprintln(os.Stderr, "simulated merge setup failure")
+		return 1
+	}
+	fmt.Println("Auto-merge enabled")
 	return 0
 }
 
@@ -194,6 +218,65 @@ func TestVerifyMaintenanceSnapshotRejectsUnrelatedFiles(t *testing.T) {
 	}
 	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {
 		t.Fatal("unrelated file changes should be rejected")
+	}
+}
+
+func TestValidateRunChangesSkipsEmptyActionsLockRepositories(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	runActionsLock, err := validateRunChanges(context.Background(), repo, true)
+	if !errors.Is(err, ErrNoChanges) {
+		t.Fatalf("validateRunChanges() error = %v, want ErrNoChanges", err)
+	}
+	if runActionsLock {
+		t.Fatal("Actions Lock should be skipped when no workflows or lockfile exist")
+	}
+}
+
+func TestValidateRunChangesRejectsLocalActionMigration(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: ./actions/local\n")
+	runActionsLock, err := validateRunChanges(context.Background(), repo, true)
+	if err == nil || !strings.Contains(err.Error(), "separate review") {
+		t.Fatalf("expected local action migration to be rejected, got run=%v err=%v", runActionsLock, err)
+	}
+	if runActionsLock {
+		t.Fatal("Actions Lock must not run when local action migration would need separate review")
+	}
+}
+
+func TestHasLocalActionReferencesDetectsCompositeActionDefinitions(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	action := filepath.Join(repo, "actions", "composite", "action.yml")
+	if err := os.MkdirAll(filepath.Dir(action), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, action, "name: composite\nruns:\n  using: composite\n  steps:\n    - uses: ../shared\n")
+	found, err := hasLocalActionReferences(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("hasLocalActionReferences() error: %v", err)
+	}
+	if !found {
+		t.Fatal("expected local reference in composite action definition to be detected")
+	}
+}
+
+func TestHasLocalActionReferencesAllowsRemoteActions(t *testing.T) {
+	repo, _, _ := setupFixture(t)
+	workflow := filepath.Join(repo, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n")
+	found, err := hasLocalActionReferences(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("hasLocalActionReferences() error: %v", err)
+	}
+	if found {
+		t.Fatal("remote action reference must not be classified as local")
 	}
 }
 
@@ -517,8 +600,8 @@ func prepareActionsLockFixture(t *testing.T, repo string) {
 	if err := os.MkdirAll(filepath.Dir(workflow), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, workflow, "name: CI\\njobs:\\n  test:\\n    steps:\\n      - uses: actions/checkout@v1\\n")
-	writeFile(t, lockfile, "version: v0.0.3\\n")
+	writeFile(t, workflow, "name: CI\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v1\n")
+	writeFile(t, lockfile, "version: v0.0.3\n")
 }
 
 func TestRunActionsLockCommitsExactlyTheVerifiedLockfile(t *testing.T) {
@@ -527,13 +610,13 @@ func TestRunActionsLockCommitsExactlyTheVerifiedLockfile(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logPath := filepath.Join(t.TempDir(), "gh.log")
 	t.Setenv("GH_LOG", logPath)
-	verifiedContent := "version: v0.0.3\\ndependencies: {}\\n"
+	verifiedContent := "version: v0.0.3\ndependencies: {}\n"
 	t.Setenv("GH_ACTIONS_LOCK_CONTENT", verifiedContent)
 
 	var output strings.Builder
 	a := &App{In: strings.NewReader(""), Out: &output}
 	if err := a.runAt(context.Background(), Options{ActionLock: true, Yes: true, Remote: "origin", NoAutoMerge: true}, repo); err != nil {
-		t.Fatalf("runAt() error: %v\\n%s", err, output.String())
+		t.Fatalf("runAt() error: %v\n%s", err, output.String())
 	}
 	committed, err := runGit(repo, "show", "HEAD:.github/workflows/actions.lock")
 	if err != nil {
@@ -560,7 +643,7 @@ func TestRunActionsLockVerificationFailurePreservesBranchWithoutCommit(t *testin
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logPath := filepath.Join(t.TempDir(), "gh.log")
 	t.Setenv("GH_LOG", logPath)
-	t.Setenv("GH_ACTIONS_LOCK_CONTENT", "version: v0.0.3\\ndependencies: {}\\n")
+	t.Setenv("GH_ACTIONS_LOCK_CONTENT", "version: v0.0.3\ndependencies: {}\n")
 	t.Setenv("GH_FAIL_ACTIONS_LOCK_VERIFY", "1")
 	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
 
@@ -591,7 +674,7 @@ func TestRunActionsLockRejectsLockfileMutationDuringVerification(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logPath := filepath.Join(t.TempDir(), "gh.log")
 	t.Setenv("GH_LOG", logPath)
-	t.Setenv("GH_ACTIONS_LOCK_CONTENT", "version: v0.0.3\\ndependencies: {}\\n")
+	t.Setenv("GH_ACTIONS_LOCK_CONTENT", "version: v0.0.3\ndependencies: {}\n")
 	t.Setenv("GH_MUTATE_LOCK_DURING_VERIFY", "1")
 	startSHA := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
 
@@ -723,7 +806,7 @@ func TestCleanupEmptyMaintenanceBranchDeletesUnchangedTip(t *testing.T) {
 
 func TestVerifyMaintenanceSnapshotRejectsRenameIntoActionsLock(t *testing.T) {
 	repo, _, _ := setupFixture(t)
-	writeFile(t, filepath.Join(repo, "README.md"), "reviewed\\n")
+	writeFile(t, filepath.Join(repo, "README.md"), "reviewed\n")
 	mustGit(t, repo, "add", "-A")
 	mustGit(t, repo, "commit", "-m", "test: create reviewed snapshot")
 	reviewedTree := strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD^{tree}"))
@@ -732,7 +815,7 @@ func TestVerifyMaintenanceSnapshotRejectsRenameIntoActionsLock(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(lockfile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, lockfile, "version: v0.0.3\\n")
+	writeFile(t, lockfile, "version: v0.0.3\n")
 	mustGit(t, repo, "add", "-A")
 	maintenanceTree := strings.TrimSpace(mustGit(t, repo, "write-tree"))
 	if err := verifyMaintenanceSnapshot(context.Background(), repo, reviewedTree, maintenanceTree); err == nil {

@@ -110,38 +110,17 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 }
 
 func validateRunSetup(ctx context.Context, cwd string, opts Options) (runPlan, error) {
-	root, err := gitOutput(ctx, cwd, nil, "rev-parse", "--show-toplevel")
+	root, err := repositoryRoot(ctx, cwd)
 	if err != nil {
-		return runPlan{}, errors.New("not inside a Git repository")
-	}
-	root = strings.TrimSpace(root)
-	if opts.Draft && !opts.NoAutoMerge {
-		return runPlan{}, errors.New("--draft cannot be combined with automatic merge; use --draft --no-auto-merge")
-	}
-	if _, err := exec.LookPath("gh"); err != nil {
-		return runPlan{}, errors.New("GitHub CLI (gh) is required and must be on PATH")
-	}
-	if _, err := ghOutput(ctx, cwd, "auth", "status"); err != nil {
-		return runPlan{}, fmt.Errorf("GitHub CLI is not authenticated; run gh auth login first: %w", err)
-	}
-	if _, err := gitOutput(ctx, root, nil, "rev-parse", "--verify", "HEAD"); err != nil {
-		return runPlan{}, errors.New("repository has no commits yet; create the initial commit first")
-	}
-	if err := ensureNoOperationInProgress(ctx, root); err != nil {
 		return runPlan{}, err
 	}
-	unmerged, err := gitOutput(ctx, root, nil, "ls-files", "-u")
+	if err := validateRunPrerequisites(ctx, cwd, root, opts); err != nil {
+		return runPlan{}, err
+	}
+	branch, err := currentBranch(ctx, root)
 	if err != nil {
-		return runPlan{}, fmt.Errorf("check for unresolved index entries: %w", err)
+		return runPlan{}, err
 	}
-	if strings.TrimSpace(unmerged) != "" {
-		return runPlan{}, errors.New("the index contains unresolved merge conflicts; resolve them before running gh kamikaze")
-	}
-	branch, err := gitOutput(ctx, root, nil, "branch", "--show-current")
-	if err != nil || strings.TrimSpace(branch) == "" {
-		return runPlan{}, errors.New("cannot determine the current branch (detached HEAD is not supported)")
-	}
-	branch = strings.TrimSpace(branch)
 	remote := opts.Remote
 	if remote == "" {
 		remote = "origin"
@@ -155,6 +134,48 @@ func validateRunSetup(ctx context.Context, cwd string, opts Options) (runPlan, e
 		return runPlan{}, err
 	}
 	return runPlan{root: root, branchNow: branch, base: base, remote: remote, localCommitsAhead: ahead, runActionsLock: runActionsLock}, nil
+}
+
+func repositoryRoot(ctx context.Context, cwd string) (string, error) {
+	root, err := gitOutput(ctx, cwd, nil, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", errors.New("not inside a Git repository")
+	}
+	return strings.TrimSpace(root), nil
+}
+
+func validateRunPrerequisites(ctx context.Context, cwd, root string, opts Options) error {
+	if opts.Draft && !opts.NoAutoMerge {
+		return errors.New("--draft cannot be combined with automatic merge; use --draft --no-auto-merge")
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		return errors.New("GitHub CLI (gh) is required and must be on PATH")
+	}
+	if _, err := ghOutput(ctx, cwd, "auth", "status"); err != nil {
+		return fmt.Errorf("GitHub CLI is not authenticated; run gh auth login first: %w", err)
+	}
+	if _, err := gitOutput(ctx, root, nil, "rev-parse", "--verify", "HEAD"); err != nil {
+		return errors.New("repository has no commits yet; create the initial commit first")
+	}
+	if err := ensureNoOperationInProgress(ctx, root); err != nil {
+		return err
+	}
+	unmerged, err := gitOutput(ctx, root, nil, "ls-files", "-u")
+	if err != nil {
+		return fmt.Errorf("check for unresolved index entries: %w", err)
+	}
+	if strings.TrimSpace(unmerged) != "" {
+		return errors.New("the index contains unresolved merge conflicts; resolve them before running gh kamikaze")
+	}
+	return nil
+}
+
+func currentBranch(ctx context.Context, root string) (string, error) {
+	branch, err := gitOutput(ctx, root, nil, "branch", "--show-current")
+	if err != nil || strings.TrimSpace(branch) == "" {
+		return "", errors.New("cannot determine the current branch (detached HEAD is not supported)")
+	}
+	return strings.TrimSpace(branch), nil
 }
 
 func resolveRunBase(ctx context.Context, root, remote, branchNow, requested string) (string, int, error) {
@@ -254,6 +275,13 @@ func validateRunChanges(ctx context.Context, root string, actionLockRequested bo
 		runActionsLock = hasInputs
 	}
 	if runActionsLock {
+		hasLocalRefs, err := hasLocalActionReferences(ctx, root)
+		if err != nil {
+			return false, fmt.Errorf("inspect local Actions references: %w", err)
+		}
+		if hasLocalRefs {
+			return false, errors.New("Actions Lock would migrate local action references; refusing automatic maintenance because those edits require a separate review")
+		}
 		return true, nil
 	}
 	status, err := gitOutput(ctx, root, nil, "status", "--porcelain", "--untracked-files=all")
@@ -264,6 +292,63 @@ func validateRunChanges(ctx context.Context, root string, actionLockRequested bo
 		return false, ErrNoChanges
 	}
 	return false, nil
+}
+
+func hasLocalActionReferences(ctx context.Context, root string) (bool, error) {
+	paths, err := gitOutput(ctx, root, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return false, fmt.Errorf("list repository files: %w", err)
+	}
+	for _, path := range strings.Split(strings.TrimSuffix(paths, "\x00"), "\x00") {
+		if path == "" || !isActionsLockYAML(path) {
+			continue
+		}
+		contents, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			return false, fmt.Errorf("read %s: %w", path, err)
+		}
+		var document yaml.Node
+		if err := yaml.Unmarshal(contents, &document); err != nil {
+			return false, fmt.Errorf("parse %s while checking local action references: %w", path, err)
+		}
+		if yamlContainsLocalActionReference(&document) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func isActionsLockYAML(path string) bool {
+	path = filepath.ToSlash(path)
+	if !strings.HasSuffix(path, ".yml") && !strings.HasSuffix(path, ".yaml") {
+		return false
+	}
+	return strings.HasPrefix(path, ".github/workflows/") ||
+		filepath.Base(filepath.FromSlash(path)) == "action.yml" ||
+		filepath.Base(filepath.FromSlash(path)) == "action.yaml"
+}
+
+func yamlContainsLocalActionReference(node *yaml.Node) bool {
+	if node == nil {
+		return false
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			if key.Value == "uses" && value.Kind == yaml.ScalarNode {
+				ref := strings.TrimSpace(value.Value)
+				if strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "../") {
+					return true
+				}
+			}
+		}
+	}
+	for _, child := range node.Content {
+		if yamlContainsLocalActionReference(child) {
+			return true
+		}
+	}
+	return false
 }
 
 const githubDirectoryName = ".github"
