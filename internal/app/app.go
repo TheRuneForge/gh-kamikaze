@@ -160,7 +160,7 @@ func validateRunPrerequisites(ctx context.Context, cwd, root string, opts Option
 	if err := ensureNoOperationInProgress(ctx, root); err != nil {
 		return err
 	}
-	unmerged, err := gitOutput(ctx, root, nil, "ls-files", "-u")
+	unmerged, err := gitOutput(ctx, root, nil, gitLsFilesCommand, "-u")
 	if err != nil {
 		return fmt.Errorf("check for unresolved index entries: %w", err)
 	}
@@ -295,7 +295,7 @@ func validateRunChanges(ctx context.Context, root string, actionLockRequested bo
 }
 
 func hasLocalActionReferences(ctx context.Context, root string) (bool, error) {
-	paths, err := gitOutput(ctx, root, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	paths, err := gitOutput(ctx, root, nil, gitLsFilesCommand, "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
 		return false, fmt.Errorf("list repository files: %w", err)
 	}
@@ -496,7 +496,7 @@ func validateTargetBranch(ctx context.Context, root, current, remote, message, r
 	if branch == current {
 		return "", errors.New("target branch is already checked out; choose a different --branch")
 	}
-	if _, err := gitOutput(ctx, root, nil, "show-ref", "--verify", "--quiet", gitHeadsPrefix+branch); err == nil {
+	if _, err := gitOutput(ctx, root, nil, "show-ref", "--verify", gitQuietFlag, gitHeadsPrefix+branch); err == nil {
 		return "", fmt.Errorf("local branch %q already exists; choose --branch explicitly", branch)
 	}
 	out, err := gitOutput(ctx, root, nil, "ls-remote", "--heads", remote, gitHeadsPrefix+branch)
@@ -611,10 +611,10 @@ func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (stri
 	if strings.TrimSpace(stagedLockSHA) != strings.TrimSpace(verifiedLockSHA) {
 		return "", "", errors.New("staged Actions Lock file differs from the verified file; no commit was made and the branch was preserved")
 	}
-	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", "--quiet", "--", ".github/workflows"); err != nil {
+	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitQuietFlag, "--", ".github/workflows"); err != nil {
 		return "", "", errors.New("workflow files changed during Actions Lock verification; no commit was made and the branch was preserved")
 	}
-	untrackedWorkflows, err := gitOutput(ctx, plan.root, plan.indexEnv, "ls-files", "--others", "--exclude-standard", "--", ".github/workflows")
+	untrackedWorkflows, err := gitOutput(ctx, plan.root, plan.indexEnv, gitLsFilesCommand, "--others", "--exclude-standard", "--", ".github/workflows")
 	if err != nil {
 		return "", "", fmt.Errorf("check untracked workflow files after verification: %w", err)
 	}
@@ -673,7 +673,7 @@ func cleanupEmptyMaintenanceBranch(ctx context.Context, plan runPlan) error {
 		return fmt.Errorf("maintenance produced no changes; branch %s was deleted but worktree state could not be rechecked: %w", plan.branch, err)
 	}
 	if checkedOut {
-		if _, err := gitOutput(ctx, plan.root, nil, "show-ref", "--verify", "--quiet", ref); err != nil {
+		if _, err := gitOutput(ctx, plan.root, nil, "show-ref", "--verify", gitQuietFlag, ref); err != nil {
 			if _, restoreErr := gitOutput(ctx, plan.root, nil, "update-ref", ref, plan.branchStartSHA); restoreErr != nil {
 				return fmt.Errorf("maintenance produced no changes; branch %s was checked out concurrently and could not be restored: %w", plan.branch, restoreErr)
 			}
@@ -753,12 +753,14 @@ func (a *App) configurePullRequestMerge(ctx context.Context, root, url string, o
 }
 
 const (
-	gitDiffCached    = "--cached"
-	gitDiffNoExtDiff = "--no-ext-diff"
-	gitDiffUnified3  = "--unified=3"
-	gitDiffNameOnly  = "--name-only"
-	gitNoColor       = "--no-color"
-	gitHeadsPrefix   = "refs/heads/"
+	gitLsFilesCommand = "ls-files"
+	gitQuietFlag      = "--quiet"
+	gitDiffCached     = "--cached"
+	gitDiffNoExtDiff  = "--no-ext-diff"
+	gitDiffUnified3   = "--unified=3"
+	gitDiffNameOnly   = "--name-only"
+	gitNoColor        = "--no-color"
+	gitHeadsPrefix    = "refs/heads/"
 )
 
 // verifyMaintenanceSnapshot permits Actions Lock to update its lockfile and
