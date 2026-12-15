@@ -4,6 +4,15 @@ site_description = "gh extension for a one-command Git-to-PR workflow"
 repo_url = "https://github.com/TheRuneForge/gh-kamikaze"
 nav = [
   { "Home" = "index.md" },
+  { "What it does" = "what-it-does.md" },
+  { "Requirements" = "requirements.md" },
+  { "Install" = "install.md" },
+  { "Flags" = "flags.md" },
+  { "Safety model" = "safety-model.md" },
+  { "Pull request content" = "pull-request-content.md" },
+  { "Release environment record" = "release-environment-record.md" },
+  { "Development" = "development.md" },
+  { "License" = "license.md" },
   { "Release records" = "RELEASES.md" },
 ]
 
