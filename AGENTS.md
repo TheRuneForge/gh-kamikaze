@@ -6,7 +6,7 @@ Draft is exclusively for implementation and the author's own checks. External hu
 
 ## Instruction precedence
 
-This file is the authoritative instruction set for agents in this repository. If `CLAUDE.md`, `docs/agents/*` or any other repository documentation conflicts with it—especially on Draft/Ready boundaries, external reviews, bots, CI or merge permissions—follow this file and report the conflicting documentation as stale. Do not execute conflicting instructions.
+This is the only document containing instructions for AI agents in this repository. Other documentation describes the repository and its implementation; it does not add or override agent instructions.
 
 ## Principles
 
