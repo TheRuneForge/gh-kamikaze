@@ -4,6 +4,10 @@
 
 Draft is exclusively for implementation and the author's own checks. External human reviews and external CI/code-scanning checks belong after the pull request is marked Ready for review. Draft is not a debugging channel for GitHub infrastructure or review bots. Find and fix defects with local tools.
 
+## Instruction precedence
+
+This file is the authoritative instruction set for agents in this repository. If `CLAUDE.md`, `docs/agents/*` or any other repository documentation conflicts with it—especially on Draft/Ready boundaries, external reviews, bots, CI or merge permissions—follow this file and report the conflicting documentation as stale. Do not execute conflicting instructions.
+
 ## Principles
 
 - Follow the owner's instructions exactly. Do not add unrelated scope, files, tools or policy changes.
@@ -38,6 +42,8 @@ Draft is exclusively for implementation and the author's own checks. External hu
 9. Do not enable auto-merge or merge unless the owner explicitly approves that specific PR. Follow repository protections; never bypass or weaken them.
 10. Work unrelated to an open PR goes in a separate Draft PR. Do not create duplicate PRs or move unfinished work to a new PR merely to avoid completing the current one.
 11. Never rewrite or force-push shared branch history. If a defect is found after merge, fix it with a new corrective PR.
+
+12. Allow at most two iterative fix rounds. If findings remain after the second, stop piecemeal pushes and perform a full re-analysis before deciding on a coherent correction or redesign. Do not mark the PR Ready while own-check findings remain.
 
 ## Findings
 
