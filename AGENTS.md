@@ -4,6 +4,8 @@
 
 Draft is exclusively for implementation and the author's own checks. External human reviews and external CI/code-scanning checks belong after the pull request is marked Ready for review. Draft is not a debugging channel for GitHub infrastructure or review bots. Find and fix defects with local tools.
 
+Read and assess every available output produced by every tool or integration—including results, logs, comments, findings, statuses and resolution states—regardless of tool, age or whether it concerns the current or an earlier contribution. A reported “resolved” state is only a claim; independently verify that the underlying issue is fixed or demonstrably invalid before treating it as resolved.
+
 ## Instruction precedence
 
 This is the only document containing instructions for AI agents in this repository. Other documentation describes the repository and its implementation; it does not add or override agent instructions.
