@@ -1,3 +1,6 @@
+# Workflow files use readable release tags; GitHub's Actions policy requires
+# .github/workflows/actions.lock to record immutable commit resolutions.
+# Regenerate the lock with `gh actions-lock` whenever an action reference changes.
 version: 2
 updates:
   - package-ecosystem: gomod
