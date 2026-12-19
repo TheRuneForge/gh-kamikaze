@@ -1,11 +1,19 @@
 version: 2
 updates:
   - package-ecosystem: gomod
+    target-branch: dev
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: /
     schedule:
       interval: weekly
 
   - package-ecosystem: github-actions
+    target-branch: dev
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: /
     schedule:
       interval: weekly
