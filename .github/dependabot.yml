@@ -4,15 +4,24 @@
 version: 2
 updates:
   - package-ecosystem: gomod
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: /
     schedule:
       interval: weekly
 
   - package-ecosystem: github-actions
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: /
     schedule:
       interval: weekly
   - package-ecosystem: pip
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: "/"
     schedule:
       interval: weekly
