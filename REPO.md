@@ -1,19 +1,51 @@
-# Repository conventions
+# REPO.md
 
-## Documentation language
+Fakta, struktur och lokala kommandon för repositoryt. Agentregler finns i `AGENTS.md`.
 
-- Write and maintain documentation in English and Swedish.
-- Keep the Swedish version under `/sv`, mirroring the English documentation structure where practical.
-- Keep both language versions aligned when documentation changes; do not leave one language stale.
+## Om repositoryt
 
-## Documentation tooling
+gh-kamikaze är en fristående GitHub CLI-extension som skapar en Conventional Commit, pushar en branch och öppnar en pull request med squash auto-merge aktiverat.
 
-- Use Zensical to build and serve the repository documentation.
-- Keep Zensical and its complete dependency set pinned in `requirements-docs.txt`.
-- Install the pinned documentation toolchain into the ignored repository-local `.venv-docs/`; do not install it into the system Python environment or mix it with application dependencies.
-- Python and the virtual-environment support must come from the repository's supported Ubuntu environment. Do not introduce a separate Python toolchain manager or an unpinned documentation dependency.
-- Keep documentation build configuration and navigation in the repository. Validate both language versions with the same documentation build.
+- Språk: Go.
+- Modul: `github.com/TheRuneForge/gh-kamikaze`.
+- Go-version enligt `go.mod`: 1.26.0.
+- Standardbranch: `main`.
+- Byggmål: `cmd/gh-kamikaze`.
 
-## Repository-specific guidance
+## Struktur
 
-- Keep this file focused on repository facts, conventions, architecture and documentation/tooling requirements. Agent behavior and task execution rules belong in `AGENTS.md`.
+| Sökväg | Innehåll |
+|---|---|
+| `cmd/gh-kamikaze/` | Extensionens körbara program. |
+| `internal/` | Intern implementation och tester. |
+| `scripts/release-environment.sh` | Registrerar byggmiljön. |
+| `Makefile` | Lokala build-, test-, vet- och installationsmål. |
+| `docs/`, `zensical.toml` | Dokumentation och navigation. |
+| `requirements-docs.txt` | Låsta dokumentationsberoenden. |
+| `renovate.json` | Renovate-konfiguration. |
+| `.github/` | CI, dokumentation, release och Actions Lock. |
+
+## Lokala kontroller
+
+Kör från repositoryts rot:
+
+```sh
+test -z "$(gofmt -l .)"
+bash scripts/release-environment.sh
+go test -race ./...
+go vet ./...
+go build -trimpath ./cmd/gh-kamikaze
+```
+
+Dokumentation:
+
+```sh
+.venv-docs/bin/zensical build --clean --strict
+```
+
+## Beroenden och konfiguration
+
+- Go-beroenden definieras i `go.mod` och låses i `go.sum`.
+- `Makefile` innehåller även `make test`, `make vet` och `make build` för vanliga lokala arbetsflöden.
+- GitHub CLI krävs för att använda extensionen. AI-generering av commitmeddelanden är ett uttryckligt val och körs via den lokala Claude CLI:n.
+- `CHANGELOG.md` och releaseartefakter hanteras av releasekonfigurationen; redigera inte genererad changelog manuellt.
