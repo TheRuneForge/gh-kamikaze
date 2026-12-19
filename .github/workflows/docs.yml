@@ -27,7 +27,7 @@ jobs:
           echo /usr/bin >> "$GITHUB_PATH"
       - run: |
           python3 -m venv "$RUNNER_TEMP/docs-venv"
-          "$RUNNER_TEMP/docs-venv/bin/pip" install --no-deps -r requirements-docs.txt
+          "$RUNNER_TEMP/docs-venv/bin/pip" install --require-hashes -r requirements-docs.txt
       - run: '"$RUNNER_TEMP/docs-venv/bin/zensical" build --clean --strict'
       - uses: actions/upload-pages-artifact@v5.0.1
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
