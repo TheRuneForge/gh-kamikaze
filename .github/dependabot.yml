@@ -4,6 +4,7 @@
 version: 2
 updates:
   - package-ecosystem: gomod
+    target-branch: dev
     assignees:
       - DataRunesmith
       - CampfireQueen
@@ -12,6 +13,7 @@ updates:
       interval: weekly
 
   - package-ecosystem: github-actions
+    target-branch: dev
     assignees:
       - DataRunesmith
       - CampfireQueen
@@ -19,6 +21,7 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: pip
+    target-branch: dev
     assignees:
       - DataRunesmith
       - CampfireQueen
