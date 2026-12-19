@@ -40,6 +40,8 @@ go build -trimpath ./cmd/gh-kamikaze
 Dokumentation:
 
 ```sh
+python3 -m venv .venv-docs
+.venv-docs/bin/pip install --require-hashes -r requirements-docs.txt
 .venv-docs/bin/zensical build --clean --strict
 ```
 
