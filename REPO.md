@@ -9,7 +9,7 @@ gh-kamikaze är en fristående GitHub CLI-extension som skapar en Conventional C
 - Språk: Go.
 - Modul: `github.com/TheRuneForge/gh-kamikaze`.
 - Go-version enligt `go.mod`: 1.26.0.
-- Standardbranch: `main`.
+- Standardbranch: `main`. CI körs för PR:er mot `main` (och `dev`, som inte finns).
 - Byggmål: `cmd/gh-kamikaze`.
 
 ## Struktur
@@ -19,11 +19,12 @@ gh-kamikaze är en fristående GitHub CLI-extension som skapar en Conventional C
 | `cmd/gh-kamikaze/` | Extensionens körbara program. |
 | `internal/` | Intern implementation och tester. |
 | `scripts/release-environment.sh` | Registrerar byggmiljön. |
-| `Makefile` | Lokala build-, test-, vet- och installationsmål. |
+| `Makefile` | Lokala mål för build, test, vet, clean och install-local. |
 | `docs/`, `zensical.toml` | Dokumentation och navigation. |
 | `requirements-docs.txt` | Låsta dokumentationsberoenden. |
 | `renovate.json` | Renovate-konfiguration. |
-| `.github/` | CI, dokumentation, release och Actions Lock. |
+| `CHANGELOG.md` | Underhålls för hand. Release-please används inte i det här repositoryt. |
+| `.github/` | CI, dokumentation, release (tagg `v*`) och Actions Lock. |
 
 ## Lokala kontroller
 
@@ -37,6 +38,13 @@ go vet ./...
 go build -trimpath ./cmd/gh-kamikaze
 ```
 
+CI verifierar också `actions.lock` med GitHub CLI-tillägget `github/gh-actions-lock`:
+
+```sh
+gh extension install github/gh-actions-lock --pin v0.2.0
+gh actions-lock --verify
+```
+
 Dokumentation:
 
 ```sh
@@ -45,9 +53,40 @@ python3 -m venv .venv-docs
 .venv-docs/bin/zensical build --clean --strict
 ```
 
-## Beroenden och konfiguration
+### Nya tystningsdirektiv
+
+CI stoppar nya direktiv som tystar skannrar eller lintare i en PR (`.github/workflows/no-suppressions.yml`). Samma kontroll lokalt mot `origin/main` (ingen träff betyder godkänt):
+
+```sh
+P=$(sed -n "s/.*grep -Ei '\(.*\)' <<<.*/\1/p" .github/workflows/no-suppressions.yml)
+git fetch origin
+git diff -U0 origin/main...HEAD -- . ':!.github/workflows/no-suppressions.yml' | grep -Ei "$P" && echo "Fel: nya tystningsdirektiv" || echo "OK"
+```
+
+### Skannrar
+
+Repositoryts filer definierar inga säkerhets-, beroende- eller hemlighetsskannrar utöver kontrollerna ovan. Skanning som körs på GitHub är inställningar utanför repositoryt och beskrivs inte här.
+
+## Verktygskedja
+
+CI installerar Go med `actions/setup-go` enligt `go.mod`. Dokumentationsjobbet installerar python3 och python3-venv från Ubuntu APT utan versionslås.
+
+## Dokumentation
+
+- Byggs med Zensical. Konfiguration och navigation ligger i `zensical.toml`.
+- Hela den låsta beroendeuppsättningen ligger i `requirements-docs.txt` med exakt version och hashar för alla paket och installeras med `--require-hashes` i `.venv-docs/`. Blanda den inte med applikationens beroenden.
+- Python och stödet för virtuella miljöer kommer från Ubuntu APT. Zensical är det enda PyPI-undantaget.
+- Dokumentationen publiceras till GitHub Pages från `main`.
+
+## Konfiguration och beroenden
 
 - Go-beroenden definieras i `go.mod` och låses i `go.sum`.
-- `Makefile` innehåller även `make test`, `make vet` och `make build` för vanliga lokala arbetsflöden.
+- `make test` kör `go test ./...` utan `-race` och motsvarar därför inte CI. Använd kommandona under Lokala kontroller för CI-likvärdig validering.
 - GitHub CLI krävs för att använda extensionen. AI-generering av commitmeddelanden är ett uttryckligt val och körs via den lokala Claude CLI:n.
-- `CHANGELOG.md` och releaseartefakter hanteras av releasekonfigurationen; redigera inte genererad changelog manuellt.
+
+## Versioner, releaser och beroenden
+
+- Releaser skapas när en `v*`-tagg pushas. Release-workflowen bygger binärerna och bifogar en miljöpost (`release-environment.txt`).
+- `CHANGELOG.md` underhålls för hand. Release-please används inte i det här repositoryt.
+- Beroenden uppdateras av både Renovate (`renovate.json`) och Dependabot (`gomod`, `github-actions`, `pip`).
+- `.github/workflows/actions.lock` skapas av `gh actions-lock` och redigeras inte för hand.
