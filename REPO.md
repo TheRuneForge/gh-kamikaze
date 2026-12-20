@@ -9,7 +9,7 @@ gh-kamikaze är en fristående GitHub CLI-extension som skapar en Conventional C
 - Språk: Go.
 - Modul: `github.com/TheRuneForge/gh-kamikaze`.
 - Go-version enligt `go.mod`: 1.26.0.
-- Standardbranch: `main`. CI körs för PR:er mot `main` (och `dev`, som inte finns).
+- Standardbranch: `main`. CI körs för PR:er mot `main`.
 - Byggmål: `cmd/gh-kamikaze`.
 
 ## Struktur
