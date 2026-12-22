@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"regexp"
@@ -141,7 +142,17 @@ Requirements:
 - Output ONLY the commit message, with no Markdown fences or commentary.`
 	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "claude", "-p", prompt)
+	// Claude får bara läsa diffen från stdin. En tom arbetskatalog och
+	// begränsade inställningar hindrar att hooks, MCP-servrar eller filer i det
+	// granskade repot körs eller läses.
+	workDir, err := os.MkdirTemp("", "gh-kamikaze-ai-")
+	if err != nil {
+		return "", fmt.Errorf("create isolated directory for Claude: %w", err)
+	}
+	defer os.RemoveAll(workDir)
+	cmd := exec.CommandContext(cmdCtx, "claude", "-p", prompt,
+		"--tools", "", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence")
+	cmd.Dir = workDir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.Stdin = strings.NewReader(diff)

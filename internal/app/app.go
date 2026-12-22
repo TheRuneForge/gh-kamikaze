@@ -68,14 +68,14 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 }
 
 type runPlan struct {
-	root, branchNow, base, remote          string
-	branchStartSHA                         string
-	localCommitsAhead                      int
-	indexPath                              string
-	indexEnv                               map[string]string
-	diff, reviewedTree, changedPathRecords string
-	message, branch                        string
-	runActionsLock                         bool
+	root, branchNow, base, remote                    string
+	branchStartSHA                                   string
+	localCommitsAhead                                int
+	indexPath                                        string
+	indexEnv                                         map[string]string
+	diff, reviewedTree, changedPathRecords, fileList string
+	message, branch                                  string
+	runActionsLock                                   bool
 }
 
 func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
@@ -234,7 +234,11 @@ func getRemoteBranchSHA(ctx context.Context, root, remote, base string) (string,
 
 func validateTrackingBase(ctx context.Context, root, remote, base, branchNow string, explicitBase bool, remoteSHA string) (int, error) {
 	if explicitBase {
-		return 0, nil
+		aheadText, err := gitOutput(ctx, root, nil, "rev-list", "--count", remoteSHA+"..HEAD")
+		if err != nil {
+			return 0, fmt.Errorf("list commits not in %s/%s; run git fetch %s %s first: %w", remote, base, remote, base, err)
+		}
+		return parseCount(aheadText), nil
 	}
 	tracking := "refs/remotes/" + remote + "/" + base
 	localSHA, err := gitOutput(ctx, root, nil, "rev-parse", "--verify", tracking)
@@ -503,7 +507,7 @@ func buildRunSnapshot(ctx context.Context, plan *runPlan) error {
 		return fmt.Errorf("stage snapshot: %w", err)
 	}
 	var err error
-	plan.diff, err = gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
+	plan.diff, err = gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitDiffNoTextconv, gitNoColor, gitDiffUnified3)
 	if err != nil {
 		return fmt.Errorf("read changes: %w", err)
 	}
@@ -514,6 +518,10 @@ func buildRunSnapshot(ctx context.Context, plan *runPlan) error {
 	plan.changedPathRecords, err = gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNameOnly, "-z")
 	if err != nil {
 		return fmt.Errorf("read changed file paths: %w", err)
+	}
+	plan.fileList, err = gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, "--name-status")
+	if err != nil {
+		return fmt.Errorf("list changed files: %w", err)
 	}
 	return nil
 }
@@ -586,6 +594,9 @@ func (a *App) confirmRun(plan runPlan, opts Options) error {
 	if plan.localCommitsAhead > 0 {
 		fmt.Fprintf(a.Out, "Existing commits included: %d\n", plan.localCommitsAhead)
 	}
+	if files := strings.TrimSpace(plan.fileList); files != "" {
+		fmt.Fprintf(a.Out, "\nFiles (A = new):\n%s\n", files)
+	}
 	fmt.Fprintf(a.Out, "\nCommit:\n%s\n\n", plan.message)
 	if opts.Yes {
 		return nil
@@ -614,6 +625,9 @@ func (a *App) executeRunPlan(ctx context.Context, plan runPlan, opts Options) er
 		return fmt.Errorf("create branch (your changes remain on %s): %w", plan.branchNow, err)
 	}
 	if plan.runActionsLock {
+		// Fanns det ändringar redan i planen har meddelandet bekräftats och får
+		// inte bytas efteråt.
+		confirmedMessage := strings.TrimSpace(plan.diff) != ""
 		var err error
 		plan.diff, plan.changedPathRecords, err = a.runActionsLockMaintenance(ctx, plan)
 		if err != nil {
@@ -622,7 +636,7 @@ func (a *App) executeRunPlan(ctx context.Context, plan runPlan, opts Options) er
 		if strings.TrimSpace(plan.diff) == "" {
 			return cleanupEmptyMaintenanceBranch(ctx, plan)
 		}
-		if strings.TrimSpace(opts.Message) == "" {
+		if strings.TrimSpace(opts.Message) == "" && !confirmedMessage {
 			if opts.AI && len(plan.diff) > maxPromptDiff {
 				return fmt.Errorf("maintenance diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(plan.diff))
 			}
@@ -731,7 +745,7 @@ func buildMaintenanceDiff(ctx context.Context, plan runPlan) (string, string, er
 	if err := verifyMaintenanceSnapshot(ctx, plan.root, plan.reviewedTree, tree); err != nil {
 		return "", "", fmt.Errorf("verify reviewed files after Actions Lock: %w; no commit was made. Review the current changes and rerun", err)
 	}
-	diff, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
+	diff, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitDiffNoTextconv, gitNoColor, gitDiffUnified3)
 	if err != nil {
 		return "", "", fmt.Errorf("read maintenance changes: %w", err)
 	}
@@ -808,7 +822,7 @@ func (a *App) commitReviewedSnapshot(ctx context.Context, plan runPlan) error {
 	if _, err := gitOutput(ctx, plan.root, nil, "add", "-A"); err != nil {
 		return fmt.Errorf("stage changes on %s: %w", plan.branch, err)
 	}
-	actual, err := gitOutput(ctx, plan.root, nil, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
+	actual, err := gitOutput(ctx, plan.root, nil, "diff", gitDiffCached, gitDiffNoExtDiff, gitDiffNoTextconv, gitNoColor, gitDiffUnified3)
 	if err != nil {
 		return fmt.Errorf("verify staged snapshot on %s: %w", plan.branch, err)
 	}
@@ -848,10 +862,15 @@ func (a *App) configurePullRequestMerge(ctx context.Context, root, url string, o
 		fmt.Fprintln(a.Out, "Auto-merge not requested; pull request left open.")
 		return nil
 	}
+	head, err := gitOutput(ctx, root, nil, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return fmt.Errorf("PR exists (%s), but reading the reviewed commit failed: %w", url, err)
+	}
 	args := []string{"pr", "merge", url, "--squash", "--auto"}
 	if !opts.KeepBranch {
 		args = append(args, "--delete-branch")
 	}
+	args = append(args, "--match-head-commit", strings.TrimSpace(head))
 	if _, err := ghOutput(ctx, root, args...); err != nil {
 		return fmt.Errorf("PR exists (%s), but enabling squash auto-merge failed: %w", url, err)
 	}
@@ -864,6 +883,7 @@ const (
 	gitQuietFlag      = "--quiet"
 	gitDiffCached     = "--cached"
 	gitDiffNoExtDiff  = "--no-ext-diff"
+	gitDiffNoTextconv = "--no-textconv"
 	gitDiffUnified3   = "--unified=3"
 	gitDiffNameOnly   = "--name-only"
 	gitNoColor        = "--no-color"
