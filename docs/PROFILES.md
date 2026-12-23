@@ -15,7 +15,7 @@ When enabled, the extension runs these commands in order:
 1. `gh actions-importer update` (once per invocation; once for a batch).
 2. `gh actions-lock` in each selected repository.
 
-The Actions Lock extension creates or updates its lockfile when needed and does nothing when it is already current. The generated changes are included in the normal reviewed Git snapshot. The extension does not inspect lockfile existence or hand-write lockfiles.
+The Actions Lock extension creates or updates its lockfile when needed and does nothing when it is already current. The generated changes are included in the normal reviewed Git snapshot. The extension does not hand-write lockfiles.
 
 ## Initialize the configuration
 

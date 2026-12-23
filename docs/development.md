@@ -13,7 +13,7 @@ go test ./...
 go vet ./...
 ```
 
-The project has no third-party Go module dependencies.
+The Go module dependencies are listed in `go.mod` and locked in `go.sum`.
 
 ### Workflow supply-chain policy
 

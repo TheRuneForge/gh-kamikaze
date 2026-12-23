@@ -296,12 +296,12 @@ func persistConfigFiles(files configFileData, load configLoadContext, jsonData, 
 		if err != nil {
 			return err
 		}
-		defer os.Remove(jsonTemp)
+		defer func() { _ = os.Remove(jsonTemp) }()
 		confTemp, err := prepareAtomicWrite(load.confPath, confData)
 		if err != nil {
 			return err
 		}
-		defer os.Remove(confTemp)
+		defer func() { _ = os.Remove(confTemp) }()
 
 		if err := ensureConfigSourceSnapshot(files, load.path, load.confPath); err != nil {
 			return err
@@ -340,7 +340,7 @@ func withConfigWriteLock(path string, operation func() error) error {
 	if !locked {
 		return errors.New("another gh-kamikaze process is updating these configuration files; retry after it finishes")
 	}
-	defer lock.Unlock()
+	defer func() { _ = lock.Unlock() }()
 	return operation()
 }
 
@@ -429,7 +429,7 @@ func reconcileConfigFiles(files configFileData, jsonCfg, confCfg Config, load co
 	jsonMissing := addMissingJSONDefaults(files.jsonData, &jsonCfg, load.out)
 	confMissing := addMissingDefaults(&confCfg, io.Discard)
 	if confMissing && !jsonMissing {
-		fmt.Fprintf(load.out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(defaultProfile))
+		_, _ = fmt.Fprintf(load.out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(defaultProfile))
 	}
 	if !reflect.DeepEqual(jsonCfg, confCfg) {
 		return resolveConfigConflict(files, jsonCfg, confCfg, load)
@@ -445,7 +445,7 @@ func reconcileConfigFiles(files configFileData, jsonCfg, confCfg Config, load co
 func resolveConfigConflict(files configFileData, jsonCfg, confCfg Config, load configLoadContext) (Config, error) {
 	if load.options.UseDefault {
 		if !load.options.Quiet {
-			fmt.Fprintln(load.out, "[INFO] Configuration conflict; conflicting values use false (default)")
+			_, _ = fmt.Fprintln(load.out, "[INFO] Configuration conflict; conflicting values use false (default)")
 		}
 		resolved := resolveDefaultConfigConflict(jsonCfg, confCfg)
 		if err := persistConfigFiles(files, load, mustEncodeConfig(resolved), []byte(renderConf(resolved, string(files.confData)))); err != nil {
@@ -456,11 +456,11 @@ func resolveConfigConflict(files configFileData, jsonCfg, confCfg Config, load c
 	if load.options.NoInteractive {
 		return Config{}, errors.New("configuration files differ; use --use-default to resolve without a prompt")
 	}
-	fmt.Fprintln(load.out, "Configuration files differ:")
-	fmt.Fprintln(load.out, "1. Use gh-kamikaze.conf and overwrite config.json")
-	fmt.Fprintln(load.out, "2. Use config.json and update gh-kamikaze.conf")
-	fmt.Fprintln(load.out, "3. Cancel")
-	fmt.Fprint(load.out, "Select an option [1/2/3]: ")
+	_, _ = fmt.Fprintln(load.out, "Configuration files differ:")
+	_, _ = fmt.Fprintln(load.out, "1. Use gh-kamikaze.conf and overwrite config.json")
+	_, _ = fmt.Fprintln(load.out, "2. Use config.json and update gh-kamikaze.conf")
+	_, _ = fmt.Fprintln(load.out, "3. Cancel")
+	_, _ = fmt.Fprint(load.out, "Select an option [1/2/3]: ")
 	choice, err := load.reader.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("read configuration choice: %w", err)
@@ -576,7 +576,7 @@ func addMissingDefaults(cfg *Config, out io.Writer) bool {
 		cfg.Profiles = map[string]ProfileSettings{}
 	}
 	if _, ok := cfg.Profiles[defaultProfile]; !ok {
-		fmt.Fprintf(out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(defaultProfile))
+		_, _ = fmt.Fprintf(out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(defaultProfile))
 		cfg.Profiles[defaultProfile] = ProfileSettings{ActionLock: false}
 		changed = true
 	}
@@ -594,7 +594,7 @@ func addMissingJSONDefaults(data []byte, cfg *Config, out io.Writer) bool {
 			continue
 		}
 		if name != defaultProfile || raw.Profiles[name] != nil {
-			fmt.Fprintf(out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(name))
+			_, _ = fmt.Fprintf(out, "[INFO] Missing variable %s; setting it to false\n", profileActionLockKey(name))
 		}
 		settings.ActionLock = false
 		cfg.Profiles[name] = settings
@@ -769,7 +769,7 @@ func resolveInvalidBool(variable, value, path string, line int, in io.Reader, ou
 
 	if options.UseDefault {
 		if !options.Quiet {
-			fmt.Fprintf(out, "[INFO] Invalid value for %s in %s; using false (default)\n", variable, location)
+			_, _ = fmt.Fprintf(out, "[INFO] Invalid value for %s in %s; using false (default)\n", variable, location)
 		}
 		return false, nil
 	}
@@ -777,7 +777,7 @@ func resolveInvalidBool(variable, value, path string, line int, in io.Reader, ou
 		return false, fmt.Errorf("%s: variable %s has invalid value %q; expected true or false (default: false)", location, variable, value)
 	}
 
-	fmt.Fprintf(out, "[WARNING] Variable found but value could not be interpreted:\n%s=%s\n\nAllowed values:\n  1. true\n  2. false (default)\n  3. Cancel\nSelect an option [1/2/3]: ", variable, value)
+	_, _ = fmt.Fprintf(out, "[WARNING] Variable found but value could not be interpreted:\n%s=%s\n\nAllowed values:\n  1. true\n  2. false (default)\n  3. Cancel\nSelect an option [1/2/3]: ", variable, value)
 	reader, ok := in.(*bufio.Reader)
 	if !ok {
 		reader = bufio.NewReader(in)
@@ -904,9 +904,10 @@ func splitValueComment(value string) (string, string) {
 	for i := 0; i < len(value); i++ {
 		switch value[i] {
 		case '\'', '"':
-			if quote == 0 {
+			switch quote {
+			case 0:
 				quote = value[i]
-			} else if quote == value[i] {
+			case value[i]:
 				quote = 0
 			}
 		case '#':
@@ -932,7 +933,7 @@ func writeAtomic(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp)
+	defer func() { _ = os.Remove(tmp) }()
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("replace config %s: %w", path, err)
 	}

@@ -474,7 +474,7 @@ func TestConfigPromptsDisabledForNonTerminalInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	var output strings.Builder
 	_, err = loadConfigWithIOOptions(jsonPath, input, &output, ConfigLoadOptions{})
 	if err == nil || !strings.Contains(err.Error(), "--use-default") {
@@ -600,7 +600,7 @@ func TestLoadConfigDoesNotWriteWhileAnotherProcessHoldsConfigLock(t *testing.T) 
 	if err := lock.Lock(); err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Unlock()
+	defer func() { _ = lock.Unlock() }()
 
 	_, err := loadConfigWithIOOptions(jsonPath, strings.NewReader("1\n"), &strings.Builder{}, ConfigLoadOptions{})
 	if err == nil || !strings.Contains(err.Error(), "another gh-kamikaze process") {

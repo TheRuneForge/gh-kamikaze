@@ -6,9 +6,9 @@ tmp_packages="$(mktemp)"
 trap 'rm -f "$tmp_packages"' EXIT
 
 if command -v dpkg-query >/dev/null 2>&1; then
-  dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort > "$tmp_packages"
+  dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort >"${tmp_packages}"
 else
-  : > "$tmp_packages"
+  : >"${tmp_packages}"
 fi
 
 {
@@ -18,7 +18,8 @@ fi
   printf 'Recorded at (UTC): '
   date -u --iso-8601=seconds
   printf 'Repository: %s\n' "${GITHUB_REPOSITORY:-unknown}"
-  printf 'Git commit: %s\n' "$(git rev-parse HEAD)"
+  commit=$(git rev-parse HEAD)
+  printf 'Git commit: %s\n' "${commit}"
   printf 'Git ref: %s\n' "${GITHUB_REF:-unknown}"
   printf 'Git ref name: %s\n' "${GITHUB_REF_NAME:-unknown}"
   printf 'Workflow: %s\n' "${GITHUB_WORKFLOW:-unknown}"
@@ -42,30 +43,33 @@ fi
   echo "Tool versions"
   echo "-------------"
   for tool in go git gh make gcc; do
-    if command -v "$tool" >/dev/null 2>&1; then
-      printf '\n$ %s --version\n' "$tool"
-      "$tool" --version 2>&1 | head -n 2 || true
+    if command -v "${tool}" >/dev/null 2>&1; then
+      flag=--version
+      [[ ${tool} == go ]] && flag=version
+      printf '\n%s %s %s\n' '$' "${tool}" "${flag}"
+      "${tool}" "${flag}" 2>&1 | head -n 2 || true
     else
-      printf '\n%s: not installed\n' "$tool"
+      printf '\n%s: not installed\n' "${tool}"
     fi
   done
   echo
   echo "APT package inventory"
   echo "---------------------"
-  printf 'Package count: %s\n' "$(wc -l < "$tmp_packages" | tr -d ' ')"
-  cat "$tmp_packages"
-} > "$output"
+  count=$(wc -l <"${tmp_packages}")
+  printf 'Package count: %s\n' "${count//[[:space:]]/}"
+  cat "${tmp_packages}"
+} >"${output}"
 
-echo "Environment record: $output"
-grep -E '^(Recorded at|Repository:|Git commit:|Git ref:|Workflow:|Workflow SHA:|Runner OS:|Runner architecture:|Runner image OS:|Runner image version:|Package count:)' "$output"
+echo "Environment record: ${output}"
+grep -E '^(Recorded at|Repository:|Git commit:|Git ref:|Workflow:|Workflow SHA:|Runner OS:|Runner architecture:|Runner image OS:|Runner image version:|Package count:)' "${output}"
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
     echo "### Build environment"
     echo
-    printf -- '- Record: `%s`\n' "$output"
-    grep -E '^(Recorded at|Git commit:|Git ref:|Workflow SHA:|Runner OS:|Runner architecture:|Runner image OS:|Runner image version:|Package count:)' "$output" | sed 's/^/- /'
+    printf -- '- Record: %s%s%s\n' '`' "${output}" '`'
+    grep -E '^(Recorded at|Git commit:|Git ref:|Workflow SHA:|Runner OS:|Runner architecture:|Runner image OS:|Runner image version:|Package count:)' "${output}" | sed 's/^/- /'
     echo
     echo "The complete package inventory is included in the environment record."
-  } >> "$GITHUB_STEP_SUMMARY"
+  } >>"${GITHUB_STEP_SUMMARY}"
 fi

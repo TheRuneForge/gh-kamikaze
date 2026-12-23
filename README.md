@@ -2,7 +2,7 @@
 
 > From uncommitted changes to a pull request with one command. Several opportunities for regret.
 
-`gh-kamikaze` is an independent, third-party GitHub CLI extension (not affiliated with or endorsed by GitHub) that turns the current working tree into a branch, a Conventional Commit, a pushed branch, and a pull request with squash auto-merge enabled.
+`gh-kamikaze` is an independent, third-party GitHub CLI extension (not affiliated with or endorsed by GitHub) that turns the current working tree into a branch, a Conventional Commit, a pushed branch, and a pull request, with squash auto-merge enabled if the base branch requires status checks or reviews.
 
 It is deliberately boring about safety, despite the name.
 
@@ -25,9 +25,9 @@ By default it:
 7. Stages the complete working tree and verifies it has not changed since the plan was prepared.
 8. Creates one commit and pushes the branch to the selected remote.
 9. Creates a PR using `gh pr create --fill-verbose`, so the title and description are populated from the commit subject and body.
-10. Enables GitHub-native squash auto-merge using `gh pr merge --squash --auto`.
+10. Enables GitHub-native squash auto-merge using `gh pr merge --squash --auto`, if the base branch requires status checks or reviews.
 
-GitHub still enforces the repository's required reviews, status checks, and rulesets. This repository does not use a merge queue. Enabling auto-merge does **not** bypass them. The repository must permit auto-merge and squash merging; if it does not, the PR is still created and the extension reports the auto-merge failure.
+GitHub still enforces the repository's required reviews, status checks, and rulesets. This repository does not use a merge queue. Enabling auto-merge does **not** bypass them. `gh` merges at once when nothing is required, so the extension enables auto-merge only if the base branch requires status checks or reviews; otherwise, or if that cannot be read, the PR is left open. The repository must permit auto-merge and squash merging; if it does not, the PR is still created and the extension reports the auto-merge failure.
 
 ## Requirements
 
@@ -202,7 +202,7 @@ The command is intentionally opinionated, but it should not be destructive:
 - It refuses to run during an in-progress merge, rebase, cherry-pick, or revert.
 - Before an implicit PR, it verifies that the local remote-tracking default branch is present and up to date. It refuses to run from a stale local base branch, or from a non-default branch that already contains commits not present in the default branch. Pass `--base` to make an intentional stacked-PR decision explicit.
 - If the current default branch itself has local commits not yet on the remote, it reports how many will also be included in the PR before asking for confirmation.
-- Auto-merge is enabled by default, but GitHub remains responsible for evaluating all merge requirements.
+- Auto-merge is enabled by default if the base branch requires status checks or reviews; GitHub remains responsible for evaluating all merge requirements.
 
 `git add -A` semantics are intentional: every non-ignored change in the working tree is included in the one commit, including changes that were already staged. Review `git status` before running the command. If you want to split unrelated changes, do that before using `gh kamikaze`.
 
@@ -239,7 +239,7 @@ go test ./...
 go vet ./...
 ```
 
-The project has no third-party Go module dependencies.
+The Go module dependencies are listed in `go.mod` and locked in `go.sum`.
 
 ### Workflow supply-chain policy
 

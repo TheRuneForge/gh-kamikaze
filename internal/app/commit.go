@@ -128,7 +128,7 @@ func describePaths(paths []string) string {
 
 func generateAICommitMessage(ctx context.Context, diff string) (string, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
-		return "", errors.New("Claude Code CLI not found; install `claude`, or omit --ai to use local generation")
+		return "", errors.New("cannot find the Claude Code CLI; install `claude`, or omit --ai to use local generation")
 	}
 	prompt := `Generate a high-quality Git commit message from the diff provided on standard input.
 
@@ -143,25 +143,27 @@ Requirements:
 	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	// Claude får bara läsa diffen från stdin. En tom arbetskatalog och
-	// begränsade inställningar hindrar att hooks, MCP-servrar eller filer i det
-	// granskade repot körs eller läses.
+	// begränsade inställningar hindrar att hooks och MCP-servrar i det granskade
+	// repot körs. Utan bilagor expanderas inte heller @sökväg i diffen, vilket
+	// annars skickar lokala filer till modellen.
 	workDir, err := os.MkdirTemp("", "gh-kamikaze-ai-")
 	if err != nil {
 		return "", fmt.Errorf("create isolated directory for Claude: %w", err)
 	}
-	defer os.RemoveAll(workDir)
+	defer func() { _ = os.RemoveAll(workDir) }()
 	cmd := exec.CommandContext(cmdCtx, "claude", "-p", prompt,
 		"--tools", "", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence")
 	cmd.Dir = workDir
+	cmd.Env = mergedEnv(map[string]string{"CLAUDE_CODE_DISABLE_ATTACHMENTS": "1"})
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.Stdin = strings.NewReader(diff)
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("Claude commit-message generation failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("commit-message generation with Claude failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	message := strings.TrimSpace(stdout.String())
 	if message == "" {
-		return "", errors.New("Claude returned an empty commit message; retry with --message or omit --ai")
+		return "", errors.New("got an empty commit message from Claude; retry with --message or omit --ai")
 	}
 	return message, nil
 }

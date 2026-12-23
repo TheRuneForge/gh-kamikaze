@@ -17,6 +17,6 @@ By default it:
 7. Stages the complete working tree and verifies it has not changed since the plan was prepared.
 8. Creates one commit and pushes the branch to the selected remote.
 9. Creates a PR using `gh pr create --fill-verbose`, so the title and description are populated from the commit subject and body.
-10. Enables GitHub-native squash auto-merge using `gh pr merge --squash --auto`.
+10. Enables GitHub-native squash auto-merge using `gh pr merge --squash --auto`, if the base branch requires status checks or reviews.
 
-GitHub still enforces the repository's required reviews, status checks, and rulesets. Enabling auto-merge does **not** bypass them. The repository must permit auto-merge and squash merging; if it does not, the PR is still created and the extension reports the auto-merge failure.
+GitHub still enforces the repository's required reviews, status checks, and rulesets. Enabling auto-merge does **not** bypass them. `gh` merges at once when nothing is required, so without required status checks or reviews, or if that cannot be read, the PR is left open. The repository must permit auto-merge and squash merging; if it does not, the PR is still created and the extension reports the auto-merge failure.
