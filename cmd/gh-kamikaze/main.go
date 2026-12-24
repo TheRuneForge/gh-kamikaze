@@ -14,7 +14,7 @@ var version = "dev"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "gh-kamikaze:", err)
+		_, _ = fmt.Fprintln(os.Stderr, "gh-kamikaze:", err)
 		os.Exit(1)
 	}
 }
@@ -48,7 +48,7 @@ func run(args []string) error {
 	fs.BoolVar(&opts.KeepBranch, "keep-branch", false, "do not ask GitHub to delete the branch after merge")
 	fs.BoolVar(&opts.Version, "version", false, "print version")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "gh kamikaze — from working tree to pull request\n\nUsage:\n  gh kamikaze [flags]\n  gh kamikaze config init\n\nConfiguration command:\n  config init creates gh-kamikaze.conf and config.json with all current profile settings.\n  It never overwrites existing files.\n  If both files differ, choose which file to use; option 3 cancels.\n\nProfiles:\n  --profile NAME selects a profile from gh-kamikaze.conf or config.json. The built-in 'default' profile adds no maintenance steps.\n  User-defined profiles may enable optional steps such as Actions Lock.\n\nConfiguration:\n  gh-kamikaze.conf is the editable configuration; config.json is its normalized representation.\n  If both files differ, choose which one is authoritative. Missing defaults are added with an informational message.\n\nActions Lock:\n  -al, --action-lock runs 'gh actions-importer update' and then 'gh actions-lock'.\n  --no-action-lock disables it, including when enabled by the selected profile.\n\nAutomation:\n  --no-interactive disables prompts and fails if a decision is required.\n  --quiet / --silent disable prompts and informational output; errors remain visible.\n  --use-default resolves recoverable configuration issues using defaults.\n  --yes is still required to approve the Git/PR operation.\n\nFlags:\n")
+		_, _ = fmt.Fprintf(fs.Output(), "gh kamikaze — from working tree to pull request\n\nUsage:\n  gh kamikaze [flags]\n  gh kamikaze config init\n\nConfiguration command:\n  config init creates gh-kamikaze.conf and config.json with all current profile settings.\n  It never overwrites existing files.\n  If both files differ, choose which file to use; option 3 cancels.\n\nProfiles:\n  --profile NAME selects a profile from gh-kamikaze.conf or config.json. The built-in 'default' profile adds no maintenance steps.\n  User-defined profiles may enable optional steps such as Actions Lock.\n\nConfiguration:\n  gh-kamikaze.conf is the editable configuration; config.json is its normalized representation.\n  If both files differ, choose which one is authoritative. Missing defaults are added with an informational message.\n\nActions Lock:\n  -al, --action-lock runs 'gh actions-importer update' and then 'gh actions-lock'.\n  --no-action-lock disables it, including when enabled by the selected profile.\n\nAutomation:\n  --no-interactive disables prompts and fails if a decision is required.\n  --quiet / --silent disable prompts and informational output; errors remain visible.\n  --use-default resolves recoverable configuration issues using defaults.\n  --yes is still required to approve the Git/PR operation.\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -113,8 +113,8 @@ func runConfigInit(args []string) error {
 	fs := flag.NewFlagSet("kamikaze config init", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Create gh-kamikaze.conf and config.json in the standard per-user configuration directory.")
-		fmt.Fprintln(fs.Output(), "\nUsage:\n  gh kamikaze config init")
+		_, _ = fmt.Fprintln(fs.Output(), "Create gh-kamikaze.conf and config.json in the standard per-user configuration directory.")
+		_, _ = fmt.Fprintln(fs.Output(), "\nUsage:\n  gh kamikaze config init")
 	}
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {

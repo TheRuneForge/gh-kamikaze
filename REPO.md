@@ -4,7 +4,7 @@ Fakta, struktur och lokala kommandon för repositoryt. Agentregler finns i `AGEN
 
 ## Om repositoryt
 
-gh-kamikaze är en fristående GitHub CLI-extension som skapar en Conventional Commit, pushar en branch och öppnar en pull request med squash auto-merge aktiverat.
+gh-kamikaze är en fristående GitHub CLI-extension som skapar en Conventional Commit, pushar en branch och öppnar en pull request. Squash auto-merge aktiveras om målbranchen kräver statuskontroller eller godkännanden.
 
 - Språk: Go.
 - Modul: `github.com/TheRuneForge/gh-kamikaze`.

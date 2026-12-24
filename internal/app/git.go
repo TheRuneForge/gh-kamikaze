@@ -23,7 +23,7 @@ func ensureNoOperationInProgress(ctx context.Context, root string) error {
 	}
 	for _, name := range checks {
 		if _, err := os.Stat(filepath.Join(gitDir, name)); err == nil {
-			return fmt.Errorf("Git operation in progress (%s); finish or abort it before running gh kamikaze", name)
+			return fmt.Errorf("a Git operation is in progress (%s); finish or abort it before running gh kamikaze", name)
 		}
 	}
 	return nil
@@ -76,21 +76,23 @@ func runOutput(ctx context.Context, dir string, env map[string]string, binary st
 	}
 	return stdout.String(), nil
 }
+
+// Variabler som pekar Git mot ett annat repo, index eller objektlager än det som anges
+// med -C. Hookar och vissa skal sätter dem.
+var repositoryEnv = map[string]bool{
+	"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_COMMON_DIR": true, "GIT_INDEX_FILE": true,
+	"GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true, "GIT_NAMESPACE": true,
+}
+
 func mergedEnv(extra map[string]string) []string {
-	if len(extra) == 0 {
-		return os.Environ()
-	}
-	values := make(map[string]string)
+	env := make([]string, 0, len(os.Environ())+len(extra))
 	for _, entry := range os.Environ() {
-		if i := strings.IndexByte(entry, '='); i >= 0 {
-			values[entry[:i]] = entry[i+1:]
+		name, _, _ := strings.Cut(entry, "=")
+		if _, replaced := extra[name]; !replaced && !repositoryEnv[name] {
+			env = append(env, entry)
 		}
 	}
 	for key, value := range extra {
-		values[key] = value
-	}
-	env := make([]string, 0, len(values))
-	for key, value := range values {
 		env = append(env, key+"="+value)
 	}
 	return env

@@ -25,11 +25,11 @@ func TestMain(m *testing.M) {
 
 func runFixtureGH(args []string) int {
 	if err := logFixtureGHCommand(args); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "unexpected empty gh command")
+		_, _ = fmt.Fprintln(os.Stderr, "unexpected empty gh command")
 		return 2
 	}
 	command := args[0]
@@ -48,12 +48,21 @@ func logFixtureGHCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer log.Close()
+	defer func() { _ = log.Close() }()
 	_, err = fmt.Fprintln(log, strings.Join(args, " "))
 	return err
 }
 
 func dispatchFixtureGH(command string, args []string) int {
+	// Basbranchen är skyddad om inget test säger annat.
+	if args[0] == "api" {
+		if os.Getenv("GH_UNPROTECTED") == "1" {
+			fmt.Println("0")
+		} else {
+			fmt.Println("1")
+		}
+		return 0
+	}
 	switch command {
 	case "auth status":
 		fmt.Println("Logged in")
@@ -68,7 +77,7 @@ func dispatchFixtureGH(command string, args []string) int {
 	case "pr merge":
 		return runFixturePRMerge()
 	default:
-		fmt.Fprintf(os.Stderr, "unexpected gh args: %s\\n", strings.Join(args, " "))
+		_, _ = fmt.Fprintf(os.Stderr, "unexpected gh args: %s\\n", strings.Join(args, " "))
 		return 2
 	}
 	return 0
@@ -78,7 +87,7 @@ func runFixtureActionsLock() int {
 	path := filepath.Join(".github", "workflows", "actions.lock")
 	if os.Getenv("GH_DELETE_ACTIONS_LOCK") == "1" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
 		return 0
@@ -88,11 +97,11 @@ func runFixtureActionsLock() int {
 		return 0
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	return 0
@@ -100,20 +109,20 @@ func runFixtureActionsLock() int {
 
 func verifyFixtureActionsLock() int {
 	if os.Getenv("GH_FAIL_ACTIONS_LOCK_VERIFY") == "1" {
-		fmt.Fprintln(os.Stderr, "simulated Actions Lock verification failure")
+		_, _ = fmt.Fprintln(os.Stderr, "simulated Actions Lock verification failure")
 		return 1
 	}
 	if os.Getenv("GH_MUTATE_LOCK_DURING_VERIFY") == "1" {
 		path := filepath.Join(".github", "workflows", "actions.lock")
 		if err := os.WriteFile(path, []byte("mutated during verification\\n"), 0o644); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
 	}
 	if os.Getenv("GH_MUTATE_WORKFLOW_DURING_VERIFY") == "1" {
 		path := filepath.Join(".github", "workflows", "ci.yml")
 		if err := os.WriteFile(path, []byte("name: changed during verification\n"), 0o644); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
 	}
@@ -122,7 +131,7 @@ func verifyFixtureActionsLock() int {
 
 func runFixturePRMerge() int {
 	if os.Getenv("GH_FAIL_MERGE") == "1" {
-		fmt.Fprintln(os.Stderr, "simulated merge setup failure")
+		_, _ = fmt.Fprintln(os.Stderr, "simulated merge setup failure")
 		return 1
 	}
 	fmt.Println("Auto-merge enabled")
@@ -132,12 +141,12 @@ func runFixturePRMerge() int {
 func runFixtureClaude() int {
 	if logPath := os.Getenv("CLAUDE_LOG"); logPath != "" {
 		if err := os.WriteFile(logPath, []byte("called"), 0o600); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 	}
 	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	fmt.Print("chore: update tracked.txt and untracked.txt\n\nAutomate the local changes to pull request flow.\n")
@@ -380,14 +389,7 @@ func TestRunCreatesBranchCommitPRAndAutoMerge(t *testing.T) {
 	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
 		t.Fatal(err)
 	}
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(repo); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(oldWD)
+	t.Chdir(repo)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logPath := filepath.Join(t.TempDir(), "gh.log")
 	t.Setenv("GH_LOG", logPath)
@@ -466,14 +468,7 @@ func assertRunPullRequest(t *testing.T, logPath, output string) {
 
 func TestDryRunDoesNotChangeRepositoryOrIndex(t *testing.T) {
 	repo, _, bin := setupFixture(t)
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(repo); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(oldWD)
+	t.Chdir(repo)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	writeFile(t, filepath.Join(repo, "tracked.txt"), "staged change\n")
 	if _, err := runGit(repo, "add", "tracked.txt"); err != nil {
@@ -509,14 +504,7 @@ func TestDryRunDoesNotChangeRepositoryOrIndex(t *testing.T) {
 
 func TestRunReportsAutoMergeFailureWithoutLosingPR(t *testing.T) {
 	repo, _, bin := setupFixture(t)
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(repo); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(oldWD)
+	t.Chdir(repo)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logPath := filepath.Join(t.TempDir(), "gh.log")
 	t.Setenv("GH_LOG", logPath)
@@ -525,7 +513,7 @@ func TestRunReportsAutoMergeFailureWithoutLosingPR(t *testing.T) {
 
 	var output strings.Builder
 	a := &App{In: strings.NewReader(""), Out: &output}
-	err = a.Run(context.Background(), Options{Yes: true, Remote: "origin"})
+	err := a.Run(context.Background(), Options{Yes: true, Remote: "origin"})
 	if err == nil || !strings.Contains(err.Error(), "https://github.com/acme/demo/pull/42") {
 		t.Fatalf("expected merge failure to preserve and report PR URL, got %v", err)
 	}
@@ -549,14 +537,7 @@ func TestManualMessageDoesNotRequireClaude(t *testing.T) {
 	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
 		t.Fatal(err)
 	}
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(repo); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(oldWD)
+	t.Chdir(repo)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logPath := filepath.Join(t.TempDir(), "gh.log")
 	t.Setenv("GH_LOG", logPath)
@@ -564,7 +545,7 @@ func TestManualMessageDoesNotRequireClaude(t *testing.T) {
 
 	var output strings.Builder
 	a := &App{In: strings.NewReader(""), Out: &output}
-	err = a.Run(context.Background(), Options{Yes: true, Remote: "origin", Message: "fix(cli): support manual commit messages", NoAutoMerge: true})
+	err := a.Run(context.Background(), Options{Yes: true, Remote: "origin", Message: "fix(cli): support manual commit messages", NoAutoMerge: true})
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
@@ -635,6 +616,7 @@ func runGit(dir string, args ...string) (string, error) {
 	}
 	cmd := exec.Command("git", cmdArgs...)
 	cmd.Dir = dir
+	cmd.Env = mergedEnv(nil)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -651,14 +633,7 @@ func TestRunParsesQuotedAndUnicodeChangedPaths(t *testing.T) {
 	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
 		t.Fatal(err)
 	}
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(repo); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(oldWD)
+	t.Chdir(repo)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GH_LOG", filepath.Join(t.TempDir(), "gh.log"))
 
@@ -855,14 +830,7 @@ func TestRunSkipsActionsLockWhenNoWorkflowInputsOrLockfileExist(t *testing.T) {
 
 func TestRunCleanRepositorySkipsAICommitMessageGeneration(t *testing.T) {
 	repo, _, bin := setupFixture(t)
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(repo); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(oldWD)
+	t.Chdir(repo)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	claudeLog := filepath.Join(t.TempDir(), "claude.log")
 	t.Setenv("CLAUDE_LOG", claudeLog)
@@ -870,7 +838,7 @@ func TestRunCleanRepositorySkipsAICommitMessageGeneration(t *testing.T) {
 
 	var output strings.Builder
 	a := &App{In: strings.NewReader(""), Out: &output}
-	err = a.runAt(context.Background(), Options{AI: true, Base: "main", NoAutoMerge: true}, repo)
+	err := a.runAt(context.Background(), Options{AI: true, Base: "main", NoAutoMerge: true}, repo)
 	if err != ErrNoChanges {
 		t.Fatalf("runAt() error = %v, want ErrNoChanges", err)
 	}
@@ -885,7 +853,7 @@ func TestResolveRunBaseTreatsWhitespaceAsInferred(t *testing.T) {
 	repo, _, _ := setupFixture(t)
 	branch := strings.TrimSpace(mustGit(t, repo, "branch", "--show-current"))
 	mustGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
-	_, _, err := resolveRunBase(context.Background(), repo, "origin", branch, "   ")
+	_, _, _, err := resolveRunBase(context.Background(), repo, "origin", branch, "   ")
 	if err == nil || !strings.Contains(err.Error(), "remote-tracking branch origin/main is missing") {
 		t.Fatalf("resolveRunBase() error = %v, want missing inferred tracking branch", err)
 	}

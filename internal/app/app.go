@@ -17,6 +17,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Argument till git för att räkna commits.
+const (
+	revList   = "rev-list"
+	countFlag = "--count"
+)
+
 // Options controls one complete working-tree-to-pull-request run.
 type Options struct {
 	Profile            string
@@ -44,6 +50,8 @@ type Options struct {
 type App struct {
 	In  io.Reader
 	Out io.Writer
+	// Err tar emot varningar även med --quiet; utan värde används stderr.
+	Err io.Writer
 }
 
 // New returns an App connected to the process standard streams.
@@ -68,14 +76,15 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 }
 
 type runPlan struct {
-	root, branchNow, base, remote          string
-	branchStartSHA                         string
-	localCommitsAhead                      int
-	indexPath                              string
-	indexEnv                               map[string]string
-	diff, reviewedTree, changedPathRecords string
-	message, branch                        string
-	runActionsLock                         bool
+	root, branchNow, base, remote                    string
+	baseSHA, headSHA                                 string
+	branchStartSHA                                   string
+	localCommitsAhead                                int
+	indexPath                                        string
+	indexEnv                                         map[string]string
+	diff, reviewedTree, changedPathRecords, fileList string
+	message, branch                                  string
+	runActionsLock                                   bool
 }
 
 func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
@@ -90,12 +99,12 @@ func (a *App) runAt(ctx context.Context, opts Options, cwd string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(plan.indexPath)
+	defer func() { _ = os.Remove(plan.indexPath) }()
 	if plan.runActionsLock && !opts.skipImporterUpdate && !opts.DryRun {
 		if _, err := ghOutput(ctx, plan.root, "actions-importer", "update"); err != nil {
 			return fmt.Errorf("update Actions Importer extension: %w", err)
 		}
-		fmt.Fprintln(a.Out, "\u2713 Actions Importer extension updated")
+		_, _ = fmt.Fprintln(a.Out, "\u2713 Actions Importer extension updated")
 	}
 	if strings.TrimSpace(plan.diff) == "" && !plan.runActionsLock {
 		return ErrNoChanges
@@ -129,11 +138,11 @@ func validateRunSetup(ctx context.Context, cwd string, opts Options) (runPlan, e
 	if err != nil {
 		return runPlan{}, err
 	}
-	base, ahead, err := resolveRunBase(ctx, root, remote, branch, opts.Base)
+	base, baseSHA, ahead, err := resolveRunBase(ctx, root, remote, branch, opts.Base)
 	if err != nil {
 		return runPlan{}, err
 	}
-	return runPlan{root: root, branchNow: branch, base: base, remote: remote, localCommitsAhead: ahead, runActionsLock: runActionsLock}, nil
+	return runPlan{root: root, branchNow: branch, base: base, baseSHA: baseSHA, remote: remote, localCommitsAhead: ahead, runActionsLock: runActionsLock}, nil
 }
 
 func repositoryRoot(ctx context.Context, cwd string) (string, error) {
@@ -178,37 +187,37 @@ func currentBranch(ctx context.Context, root string) (string, error) {
 	return strings.TrimSpace(branch), nil
 }
 
-func resolveRunBase(ctx context.Context, root, remote, branchNow, requested string) (string, int, error) {
+func resolveRunBase(ctx context.Context, root, remote, branchNow, requested string) (string, string, int, error) {
 	remotes, err := gitOutput(ctx, root, nil, "remote")
 	if err != nil {
-		return "", 0, fmt.Errorf("list Git remotes: %w", err)
+		return "", "", 0, fmt.Errorf("list Git remotes: %w", err)
 	}
 	if !hasRemote(remotes, remote) {
-		return "", 0, fmt.Errorf("remote %q is unavailable; choose one of: %s", remote, strings.ReplaceAll(strings.TrimSpace(remotes), "\n", ", "))
+		return "", "", 0, fmt.Errorf("remote %q is unavailable; choose one of: %s", remote, strings.ReplaceAll(strings.TrimSpace(remotes), "\n", ", "))
 	}
 	if _, err := gitOutput(ctx, root, nil, "remote", "get-url", remote); err != nil {
-		return "", 0, fmt.Errorf("remote %q has no usable URL: %w", remote, err)
+		return "", "", 0, fmt.Errorf("remote %q has no usable URL: %w", remote, err)
 	}
 	base := strings.TrimSpace(requested)
 	explicitBase := base != ""
 	if !explicitBase {
 		base, err = detectBase(ctx, root, remote)
 		if err != nil {
-			return "", 0, err
+			return "", "", 0, err
 		}
 	}
 	if base == "" {
-		return "", 0, errors.New("could not determine the PR base branch; pass --base")
+		return "", "", 0, errors.New("could not determine the PR base branch; pass --base")
 	}
 	if _, err := gitOutput(ctx, root, nil, "check-ref-format", "--branch", base); err != nil {
-		return "", 0, fmt.Errorf("invalid PR base branch %q: %w", base, err)
+		return "", "", 0, fmt.Errorf("invalid PR base branch %q: %w", base, err)
 	}
 	sha, err := getRemoteBranchSHA(ctx, root, remote, base)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
 	ahead, err := validateTrackingBase(ctx, root, remote, base, branchNow, explicitBase, sha)
-	return base, ahead, err
+	return base, sha, ahead, err
 }
 
 func hasRemote(remotes, wanted string) bool {
@@ -234,7 +243,11 @@ func getRemoteBranchSHA(ctx context.Context, root, remote, base string) (string,
 
 func validateTrackingBase(ctx context.Context, root, remote, base, branchNow string, explicitBase bool, remoteSHA string) (int, error) {
 	if explicitBase {
-		return 0, nil
+		aheadText, err := gitOutput(ctx, root, nil, revList, countFlag, remoteSHA+"..HEAD")
+		if err != nil {
+			return 0, fmt.Errorf("list commits not in %s/%s; run git fetch %s %s first: %w", remote, base, remote, base, err)
+		}
+		return parseCount(aheadText), nil
 	}
 	tracking := "refs/remotes/" + remote + "/" + base
 	localSHA, err := gitOutput(ctx, root, nil, "rev-parse", "--verify", tracking)
@@ -244,13 +257,13 @@ func validateTrackingBase(ctx context.Context, root, remote, base, branchNow str
 	if strings.TrimSpace(localSHA) != remoteSHA {
 		return 0, fmt.Errorf("remote-tracking branch %s/%s is stale; run git fetch %s %s before gh kamikaze", remote, base, remote, base)
 	}
-	aheadText, err := gitOutput(ctx, root, nil, "rev-list", "--count", tracking+"..HEAD")
+	aheadText, err := gitOutput(ctx, root, nil, revList, countFlag, tracking+"..HEAD")
 	if err != nil {
 		return 0, fmt.Errorf("compare current branch with default branch: %w", err)
 	}
 	ahead := parseCount(aheadText)
 	if branchNow == base {
-		behindText, err := gitOutput(ctx, root, nil, "rev-list", "--count", "HEAD.."+tracking)
+		behindText, err := gitOutput(ctx, root, nil, revList, countFlag, "HEAD.."+tracking)
 		if err != nil {
 			return 0, fmt.Errorf("compare local default branch with remote: %w", err)
 		}
@@ -280,7 +293,7 @@ func validateRunChanges(ctx context.Context, root string, actionLockRequested bo
 			return false, fmt.Errorf("inspect local Actions references: %w", err)
 		}
 		if hasLocalRefs {
-			return false, errors.New("Actions Lock would migrate local action references; refusing automatic maintenance because those edits require a separate review")
+			return false, errors.New("refusing automatic maintenance: Actions Lock would migrate local action references; those edits require a separate review")
 		}
 		return true, nil
 	}
@@ -496,14 +509,18 @@ func prepareRunPlan(ctx context.Context, plan runPlan, opts Options) (runPlan, e
 }
 
 func buildRunSnapshot(ctx context.Context, plan *runPlan) error {
-	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "read-tree", "HEAD"); err != nil {
+	head, err := gitOutput(ctx, plan.root, nil, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return fmt.Errorf("read HEAD: %w", err)
+	}
+	plan.headSHA = strings.TrimSpace(head)
+	if err := resetTemporaryIndex(ctx, *plan); err != nil {
 		return fmt.Errorf("prepare temporary index: %w", err)
 	}
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "add", "-A"); err != nil {
 		return fmt.Errorf("stage snapshot: %w", err)
 	}
-	var err error
-	plan.diff, err = gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
+	plan.diff, err = gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitDiffNoTextconv, gitNoColor, gitDiffUnified3)
 	if err != nil {
 		return fmt.Errorf("read changes: %w", err)
 	}
@@ -515,7 +532,73 @@ func buildRunSnapshot(ctx context.Context, plan *runPlan) error {
 	if err != nil {
 		return fmt.Errorf("read changed file paths: %w", err)
 	}
+	plan.fileList, err = listPublishedFiles(ctx, *plan)
+	if err != nil {
+		return fmt.Errorf("list changed files: %w", err)
+	}
 	return nil
+}
+
+// resetTemporaryIndex kopierar det riktiga indexet, så att skip-worktree-poster och
+// ignorerade filer som tvingats in hanteras som vid själva commiten.
+func resetTemporaryIndex(ctx context.Context, plan runPlan) error {
+	path, err := gitOutput(ctx, plan.root, nil, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return err
+	}
+	path = strings.TrimSpace(path)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(plan.root, path)
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = gitOutput(ctx, plan.root, plan.indexEnv, "read-tree", "HEAD")
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(plan.indexPath, content, 0o600); err != nil {
+		return err
+	}
+	// Git jämför filtider med indexets tid för att hitta ändringar; behåll den.
+	return os.Chtimes(plan.indexPath, info.ModTime(), info.ModTime())
+}
+
+// listPublishedFiles listar det som pushen tar med: ändringarna i arbetsträdet,
+// varje fil som berörs av en commit som saknas i basen på fjärren och
+// nettoskillnaden mot den gemensamma basen. Den sista fångar en merge som har
+// behållit den egna sidan och därmed tar bort eller återställer basens filer.
+func listPublishedFiles(ctx context.Context, plan runPlan) (string, error) {
+	list, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, "--name-status")
+	if err != nil || plan.localCommitsAhead == 0 {
+		return list, err
+	}
+	committed, err := gitOutput(ctx, plan.root, nil, "log", "--diff-merges=dense-combined", "--no-show-signature", "--format=", "--name-status", plan.baseSHA+"..HEAD")
+	if err != nil {
+		return "", err
+	}
+	mergeBase, err := gitOutput(ctx, plan.root, nil, "merge-base", plan.baseSHA, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	net, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, "--name-status", strings.TrimSpace(mergeBase))
+	if err != nil {
+		return "", err
+	}
+	seen := map[string]bool{}
+	var lines []string
+	for _, line := range strings.Split(committed+net+list, "\n") {
+		if line != "" && !seen[line] {
+			seen[line] = true
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 func createPlanMessage(ctx context.Context, diff, paths string, opts Options, actionsLock bool) (string, error) {
@@ -565,35 +648,43 @@ func validateTargetBranch(ctx context.Context, root, current, remote, message, r
 }
 
 func (a *App) printRunDryRun(ctx context.Context, plan runPlan, opts Options) error {
-	fmt.Fprintf(a.Out, "Dry run — no repository changes made\n\nProfile: %s\nBase:   %s\nRemote: %s\nBranch: %s\n", opts.Profile, plan.base, plan.remote, plan.branch)
+	_, _ = fmt.Fprintf(a.Out, "Dry run — no repository changes made\n\nProfile: %s\nBase:   %s\nRemote: %s\nBranch: %s\n", opts.Profile, plan.base, plan.remote, plan.branch)
 	if plan.runActionsLock {
-		fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
-		fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
+		_, _ = fmt.Fprintln(a.Out, "Actions Importer: update once for this invocation")
+		_, _ = fmt.Fprintln(a.Out, "Actions Lock: run gh actions-lock (creates or updates the lockfile only when needed)")
 	}
-	fmt.Fprintf(a.Out, "\nCommit:\n%s\n\nChanges:\n", plan.message)
+	_, _ = fmt.Fprintf(a.Out, "\nCommit:\n%s\n\nChanges:\n", plan.message)
 	stat, _ := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, "--stat")
-	fmt.Fprintln(a.Out, stat)
+	_, _ = fmt.Fprintln(a.Out, stat)
+	a.printPublishedFiles(plan)
 	if opts.NoAutoMerge {
-		fmt.Fprintln(a.Out, "PR: create with --fill-verbose; leave open")
+		_, _ = fmt.Fprintln(a.Out, "PR: create with --fill-verbose; leave open")
 	} else {
-		fmt.Fprintln(a.Out, "PR: create with --fill-verbose; enable squash auto-merge")
+		_, _ = fmt.Fprintln(a.Out, "PR: create with --fill-verbose; enable squash auto-merge if the base requires checks or reviews")
 	}
 	return nil
 }
 
-func (a *App) confirmRun(plan runPlan, opts Options) error {
-	fmt.Fprintf(a.Out, "Repository: %s\nProfile:    %s\nBase:       %s\nBranch:     %s\nRemote:     %s\n", plan.root, opts.Profile, plan.base, plan.branch, plan.remote)
+func (a *App) printPublishedFiles(plan runPlan) {
 	if plan.localCommitsAhead > 0 {
-		fmt.Fprintf(a.Out, "Existing commits included: %d\n", plan.localCommitsAhead)
+		_, _ = fmt.Fprintf(a.Out, "Existing commits included: %d\n", plan.localCommitsAhead)
 	}
-	fmt.Fprintf(a.Out, "\nCommit:\n%s\n\n", plan.message)
+	if files := strings.TrimSpace(plan.fileList); files != "" {
+		_, _ = fmt.Fprintf(a.Out, "\nFiles (A = new):\n%s\n", files)
+	}
+}
+
+func (a *App) confirmRun(plan runPlan, opts Options) error {
+	_, _ = fmt.Fprintf(a.Out, "Repository: %s\nProfile:    %s\nBase:       %s\nBranch:     %s\nRemote:     %s\n", plan.root, opts.Profile, plan.base, plan.branch, plan.remote)
+	a.printPublishedFiles(plan)
+	_, _ = fmt.Fprintf(a.Out, "\nCommit:\n%s\n\n", plan.message)
 	if opts.Yes {
 		return nil
 	}
 	if opts.NoInteractive || !isTerminal(os.Stdin) {
 		return errors.New("confirmation required in non-interactive mode; review with --dry-run, then rerun with --yes")
 	}
-	fmt.Fprint(a.Out, "Proceed with commit, push, PR creation and auto-merge setup? [y/N] ")
+	_, _ = fmt.Fprint(a.Out, "Proceed with commit, push, PR creation and auto-merge setup? [y/N] ")
 	line, err := bufio.NewReader(a.In).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("read confirmation: %w", err)
@@ -610,10 +701,14 @@ func (a *App) executeRunPlan(ctx context.Context, plan runPlan, opts Options) er
 		return fmt.Errorf("record temporary branch start: %w", err)
 	}
 	plan.branchStartSHA = strings.TrimSpace(branchStartSHA)
+	if plan.headSHA != "" && plan.branchStartSHA != plan.headSHA {
+		return errors.New("HEAD moved after the plan was generated; no repository changes made. Review and rerun")
+	}
 	if _, err := gitOutput(ctx, plan.root, nil, "switch", "-c", plan.branch, plan.branchStartSHA); err != nil {
 		return fmt.Errorf("create branch (your changes remain on %s): %w", plan.branchNow, err)
 	}
 	if plan.runActionsLock {
+		// Meddelandet i planen har bekräftats och får inte bytas efteråt.
 		var err error
 		plan.diff, plan.changedPathRecords, err = a.runActionsLockMaintenance(ctx, plan)
 		if err != nil {
@@ -622,20 +717,12 @@ func (a *App) executeRunPlan(ctx context.Context, plan runPlan, opts Options) er
 		if strings.TrimSpace(plan.diff) == "" {
 			return cleanupEmptyMaintenanceBranch(ctx, plan)
 		}
-		if strings.TrimSpace(opts.Message) == "" {
-			if opts.AI && len(plan.diff) > maxPromptDiff {
-				return fmt.Errorf("maintenance diff is %d bytes; refusing to send a very large change set for commit-message generation. Use --message", len(plan.diff))
-			}
-			plan.message, err = createPlanMessage(ctx, plan.diff, plan.changedPathRecords, opts, false)
-			if err != nil {
-				return err
-			}
-		}
 	}
-	if err := a.commitReviewedSnapshot(ctx, plan); err != nil {
+	head, err := a.commitReviewedSnapshot(ctx, plan)
+	if err != nil {
 		return err
 	}
-	return a.pushAndCreatePullRequest(ctx, plan, opts)
+	return a.pushAndCreatePullRequest(ctx, plan, opts, head)
 }
 
 func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (string, string, error) {
@@ -658,13 +745,13 @@ func (a *App) runActionsLockMaintenance(ctx context.Context, plan runPlan) (stri
 
 func runActionsLockTool(ctx context.Context, plan runPlan, output io.Writer) error {
 	if _, err := ghOutput(ctx, plan.root, "actions-lock"); err != nil {
-		return fmt.Errorf("Actions Lock failed on %s; branch and working tree are preserved: %w", plan.branch, err)
+		return fmt.Errorf("the Actions Lock run failed on %s; branch and working tree are preserved: %w", plan.branch, err)
 	}
-	fmt.Fprintln(output, "Actions Lock completed")
+	_, _ = fmt.Fprintln(output, "Actions Lock completed")
 	if err := restoreWorkflowUseComments(ctx, plan.root, plan.reviewedTree); err != nil {
 		return fmt.Errorf("preserve workflow comments after Actions Lock: %w", err)
 	}
-	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "read-tree", "HEAD"); err != nil {
+	if err := resetTemporaryIndex(ctx, plan); err != nil {
 		return fmt.Errorf("refresh temporary index after Actions Lock: %w", err)
 	}
 	if _, err := gitOutput(ctx, plan.root, plan.indexEnv, "add", "-A"); err != nil {
@@ -684,7 +771,7 @@ func captureStagedLockfile(ctx context.Context, plan runPlan, lockfile string) (
 	}
 	stagedEntry, entryErr := gitOutput(ctx, plan.root, plan.indexEnv, gitLsFilesCommand, "--stage", "--", lockPath)
 	if entryErr != nil || strings.TrimSpace(stagedEntry) != "" {
-		return "", false, fmt.Errorf("Actions Lock file is absent from the working tree but remains in the staged index: %w", err)
+		return "", false, fmt.Errorf("the Actions Lock file is absent from the working tree but remains in the staged index: %w", err)
 	}
 	return "", true, nil
 }
@@ -695,7 +782,7 @@ func verifyStagedLockfile(ctx context.Context, plan runPlan, lockfile, stagedLoc
 	}
 	if lockMissing {
 		if _, err := os.Stat(filepath.Join(plan.root, lockfile)); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("Actions Lock file reappeared during verification; no commit was made and the branch was preserved")
+			return errors.New("the Actions Lock file reappeared during verification; no commit was made and the branch was preserved")
 		}
 		return nil
 	}
@@ -731,7 +818,7 @@ func buildMaintenanceDiff(ctx context.Context, plan runPlan) (string, string, er
 	if err := verifyMaintenanceSnapshot(ctx, plan.root, plan.reviewedTree, tree); err != nil {
 		return "", "", fmt.Errorf("verify reviewed files after Actions Lock: %w; no commit was made. Review the current changes and rerun", err)
 	}
-	diff, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
+	diff, err := gitOutput(ctx, plan.root, plan.indexEnv, "diff", gitDiffCached, gitDiffNoExtDiff, gitDiffNoTextconv, gitNoColor, gitDiffUnified3)
 	if err != nil {
 		return "", "", fmt.Errorf("read maintenance changes: %w", err)
 	}
@@ -804,29 +891,56 @@ func branchCheckedOutInWorktree(ctx context.Context, root, ref string) (bool, er
 	return false, nil
 }
 
-func (a *App) commitReviewedSnapshot(ctx context.Context, plan runPlan) error {
+func (a *App) commitReviewedSnapshot(ctx context.Context, plan runPlan) (string, error) {
 	if _, err := gitOutput(ctx, plan.root, nil, "add", "-A"); err != nil {
-		return fmt.Errorf("stage changes on %s: %w", plan.branch, err)
+		return "", fmt.Errorf("stage changes on %s: %w", plan.branch, err)
 	}
-	actual, err := gitOutput(ctx, plan.root, nil, "diff", gitDiffCached, gitDiffNoExtDiff, gitNoColor, gitDiffUnified3)
+	actual, err := gitOutput(ctx, plan.root, nil, "diff", gitDiffCached, gitDiffNoExtDiff, gitDiffNoTextconv, gitNoColor, gitDiffUnified3)
 	if err != nil {
-		return fmt.Errorf("verify staged snapshot on %s: %w", plan.branch, err)
+		return "", fmt.Errorf("verify staged snapshot on %s: %w", plan.branch, err)
 	}
 	if actual != plan.diff {
-		return fmt.Errorf("working tree changed after the plan was generated; changes are preserved on %s but no commit was made. Review and rerun", plan.branch)
+		return "", fmt.Errorf("working tree changed after the plan was generated; changes are preserved on %s but no commit was made. Review and rerun", plan.branch)
+	}
+	reviewed, err := gitOutput(ctx, plan.root, nil, "write-tree")
+	if err != nil {
+		return "", fmt.Errorf("record staged snapshot on %s: %w", plan.branch, err)
 	}
 	if _, err := gitOutputWithInput(ctx, plan.root, nil, plan.message+"\n", "commit", "-F", "-"); err != nil {
-		return fmt.Errorf("commit failed on %s (changes remain in the working tree/index): %w", plan.branch, err)
+		return "", fmt.Errorf("commit failed on %s (changes remain in the working tree/index): %w", plan.branch, err)
 	}
-	fmt.Fprintf(a.Out, "✓ Committed on %s\n", plan.branch)
-	return nil
+	// Commit-hookar kan lägga till egna filer eller commits; inget av det har granskats.
+	commit, err := gitOutput(ctx, plan.root, nil, "rev-parse", "HEAD", "HEAD^{tree}", "HEAD^")
+	if err != nil {
+		return "", fmt.Errorf("inspect the new commit on %s: %w", plan.branch, err)
+	}
+	fields := strings.Fields(commit)
+	if len(fields) != 3 || fields[1] != strings.TrimSpace(reviewed) || fields[2] != plan.branchStartSHA {
+		return "", fmt.Errorf("a commit hook changed what was committed; nothing was pushed. To review and rerun: git reset --soft %s && git switch %s && git branch -d %s", plan.branchStartSHA, shellQuote(plan.branchNow), shellQuote(plan.branch))
+	}
+	_, _ = fmt.Fprintf(a.Out, "✓ Committed on %s\n", plan.branch)
+	return fields[0], nil
 }
 
-func (a *App) pushAndCreatePullRequest(ctx context.Context, plan runPlan, opts Options) error {
-	if _, err := gitOutput(ctx, plan.root, nil, "push", "-u", plan.remote, plan.branch); err != nil {
+// shellQuote gör ett värde säkert att klistra in i ett POSIX-skal. Git tillåter
+// bland annat ; och $ i grennamn.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+func (a *App) pushAndCreatePullRequest(ctx context.Context, plan runPlan, opts Options, head string) error {
+	// Pusha den kontrollerade commiten, inte grennamnet: grenen kan ha fått nya
+	// commits efter kontrollen. git push -u sätter ingen upstream för en SHA.
+	ref := gitHeadsPrefix + plan.branch
+	if _, err := gitOutput(ctx, plan.root, nil, "push", plan.remote, head+":"+ref); err != nil {
 		return fmt.Errorf("push failed; local commit is preserved on %s: %w", plan.branch, err)
 	}
-	fmt.Fprintf(a.Out, "✓ Pushed %s/%s\n", plan.remote, plan.branch)
+	for _, setting := range [][2]string{{"remote", plan.remote}, {"merge", ref}} {
+		if _, err := gitOutput(ctx, plan.root, nil, "config", "branch."+plan.branch+"."+setting[0], setting[1]); err != nil {
+			return fmt.Errorf("branch %s is pushed, but setting its upstream failed: %w", plan.branch, err)
+		}
+	}
+	_, _ = fmt.Fprintf(a.Out, "✓ Pushed %s/%s\n", plan.remote, plan.branch)
 	args := []string{"pr", "create", "--fill-verbose", "--base", plan.base}
 	if opts.Draft {
 		args = append(args, "--draft")
@@ -839,23 +953,37 @@ func (a *App) pushAndCreatePullRequest(ctx context.Context, plan runPlan, opts O
 	if url == "" {
 		return fmt.Errorf("PR creation returned no URL; branch %s is pushed; inspect with gh pr status", plan.branch)
 	}
-	fmt.Fprintf(a.Out, "✓ Pull request: %s\n", url)
-	return a.configurePullRequestMerge(ctx, plan.root, url, opts)
+	_, _ = fmt.Fprintf(a.Out, "✓ Pull request: %s\n", url)
+	return a.configurePullRequestMerge(ctx, plan.root, plan.base, head, url, opts)
 }
 
-func (a *App) configurePullRequestMerge(ctx context.Context, root, url string, opts Options) error {
+func (a *App) configurePullRequestMerge(ctx context.Context, root, base, head, url string, opts Options) error {
 	if opts.NoAutoMerge {
-		fmt.Fprintln(a.Out, "Auto-merge not requested; pull request left open.")
+		_, _ = fmt.Fprintln(a.Out, "Auto-merge not requested; pull request left open.")
+		return nil
+	}
+	// gh mergar direkt när inget krävs, även med --auto.
+	if required, err := baseRequiresChecksOrReview(ctx, root, url, base); !required {
+		reason := fmt.Sprintf("%s has no required status checks or reviews", base)
+		if err != nil {
+			reason = fmt.Sprintf("could not read the protection of %s (%v)", base, err)
+		}
+		warnings := a.Err
+		if warnings == nil {
+			warnings = os.Stderr
+		}
+		_, _ = fmt.Fprintf(warnings, "Auto-merge not enabled: %s. Pull request left open.\n%s\n", reason, url)
 		return nil
 	}
 	args := []string{"pr", "merge", url, "--squash", "--auto"}
 	if !opts.KeepBranch {
 		args = append(args, "--delete-branch")
 	}
+	args = append(args, "--match-head-commit", head)
 	if _, err := ghOutput(ctx, root, args...); err != nil {
 		return fmt.Errorf("PR exists (%s), but enabling squash auto-merge failed: %w", url, err)
 	}
-	fmt.Fprintf(a.Out, "✓ Squash auto-merge enabled. GitHub will merge when required checks and reviews pass.\n%s\n", url)
+	_, _ = fmt.Fprintf(a.Out, "✓ Squash auto-merge enabled. GitHub will merge when required checks and reviews pass.\n%s\n", url)
 	return nil
 }
 
@@ -864,6 +992,7 @@ const (
 	gitQuietFlag      = "--quiet"
 	gitDiffCached     = "--cached"
 	gitDiffNoExtDiff  = "--no-ext-diff"
+	gitDiffNoTextconv = "--no-textconv"
 	gitDiffUnified3   = "--unified=3"
 	gitDiffNameOnly   = "--name-only"
 	gitNoColor        = "--no-color"
@@ -1299,27 +1428,27 @@ func prepareBatchActionLock(ctx context.Context, repo string, out io.Writer) err
 	if _, err := ghOutput(ctx, repo, "actions-importer", "update"); err != nil {
 		return fmt.Errorf("update Actions Importer extension: %w", err)
 	}
-	fmt.Fprintln(out, "✓ Actions Importer extension updated once for the batch")
+	_, _ = fmt.Fprintln(out, "✓ Actions Importer extension updated once for the batch")
 	return nil
 }
 
 func (a *App) runRepositories(ctx context.Context, opts Options, repositories []string) error {
 	var failed, failureDetails, skipped []string
 	for _, repository := range repositories {
-		fmt.Fprintf(a.Out, "\n=== %s ===\n", repository)
+		_, _ = fmt.Fprintf(a.Out, "\n=== %s ===\n", repository)
 		if err := a.runAt(ctx, opts, repository); err != nil {
 			if errors.Is(err, ErrNoChanges) {
-				fmt.Fprintf(a.Out, "↷ %s: skipped (no changes)\n", repository)
+				_, _ = fmt.Fprintf(a.Out, "↷ %s: skipped (no changes)\n", repository)
 				skipped = append(skipped, repository)
 				continue
 			}
-			fmt.Fprintf(a.Out, "✗ %s: %v\n", repository, err)
+			_, _ = fmt.Fprintf(a.Out, "✗ %s: %v\n", repository, err)
 			failed = append(failed, repository)
 			failureDetails = append(failureDetails, fmt.Sprintf("%s: %v", repository, err))
 		}
 	}
 	completed := len(repositories) - len(skipped) - len(failed)
-	fmt.Fprintf(a.Out, "\nCompleted: %d; skipped: %d; failed: %d.\n", completed, len(skipped), len(failed))
+	_, _ = fmt.Fprintf(a.Out, "\nCompleted: %d; skipped: %d; failed: %d.\n", completed, len(skipped), len(failed))
 	if len(failed) > 0 {
 		return fmt.Errorf("%d of %d repositories failed: %s", len(failed), len(repositories), strings.Join(failureDetails, "; "))
 	}
