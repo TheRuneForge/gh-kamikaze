@@ -1,23 +1,23 @@
 [project]
 site_name = "gh-kamikaze"
-site_description = "gh extension for a one-command Git-to-PR workflow"
+site_description = "Tillägg till gh som går från Git till PR med ett kommando"
 repo_url = "https://github.com/TheRuneForge/gh-kamikaze"
 nav = [
-  { "Home" = "index.md" },
-  { "What it does" = "what-it-does.md" },
-  { "Requirements" = "requirements.md" },
-  { "Install" = "install.md" },
-  { "Flags" = "flags.md" },
-  { "Safety model" = "safety-model.md" },
-  { "Pull request content" = "pull-request-content.md" },
-  { "Release environment record" = "release-environment-record.md" },
-  { "Development" = "development.md" },
-  { "License" = "license.md" },
-  { "Release records" = "RELEASES.md" },
+  { "Start" = "index.md" },
+  { "Vad det gör" = "what-it-does.md" },
+  { "Krav" = "requirements.md" },
+  { "Installera" = "install.md" },
+  { "Flaggor" = "flags.md" },
+  { "Säkerhetsmodell" = "safety-model.md" },
+  { "Pull request-innehåll" = "pull-request-content.md" },
+  { "Underlag om releasemiljön" = "release-environment-record.md" },
+  { "Utveckling" = "development.md" },
+  { "Licens" = "license.md" },
+  { "Release- och byggunderlag" = "RELEASES.md" },
 ]
 
 [project.theme]
-language = "en"
+language = "sv"
 font = false
 features = [
   "content.code.copy",
@@ -30,10 +30,10 @@ features = [
 media = "(prefers-color-scheme: light)"
 scheme = "default"
 toggle.icon = "lucide/sun"
-toggle.name = "Switch to dark mode"
+toggle.name = "Byt till mörkt läge"
 
 [[project.theme.palette]]
 media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 toggle.icon = "lucide/moon"
-toggle.name = "Switch to light mode"
+toggle.name = "Byt till ljust läge"

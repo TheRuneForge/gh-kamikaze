@@ -1,8 +1,8 @@
-# Contributing
+# Bidra
 
-Contributions are welcome. Please keep changes focused and explain user-visible behavior in the pull request.
+Bidrag är välkomna. Håll ändringarna avgränsade och förklara i pull requesten vad användaren märker av.
 
-## Before opening a pull request
+## Innan du öppnar en pull request
 
 ```sh
 gofmt -w cmd internal
@@ -11,22 +11,22 @@ go vet ./...
 go build ./cmd/gh-kamikaze
 ```
 
-## Design expectations
+## Förväntningar på utformningen
 
-- Prefer the Go standard library; avoid adding dependencies for simple process or string handling.
-- Never discard or silently rewrite a user's working tree, index, commits, or branches.
-- Never force-push or bypass GitHub branch protection.
-- Keep external side effects ordered and report partial progress accurately.
-- Add tests for argument validation, branch naming, error handling, and Git state transitions.
-- Document any new command flag and its default behavior.
+- Föredra Go:s standardbibliotek; lägg inte till beroenden för enkel process- eller stränghantering.
+- Kasta eller skriv aldrig om en användares arbetskatalog, index, commits eller grenar i tysthet.
+- Force-pusha aldrig och gå aldrig förbi GitHubs grenskydd.
+- Håll externa sidoeffekter ordnade och rapportera korrekt vad som delvis genomförts.
+- Lägg till tester för validering av argument, grennamn, felhantering och tillståndsövergångar i Git.
+- Dokumentera varje ny flagga och dess förval.
 
 ## Pull requests
 
-Use a Conventional Commit-style title where practical. Include the problem, behavior change, tests run, and any security or compatibility implications.
+Använd en titel i Conventional Commit-stil. Beskriv problemet, vad som ändras i beteendet, vilka tester som körts och eventuella följder för säkerhet eller kompatibilitet.
 
-## GitHub Actions dependency pinning
+## Låsning av GitHub Actions-beroenden
 
-Keep readable, reviewed release tags in workflow `uses:` references. The workflow dependency lockfile is the source of the immutable commit pins, including transitive action dependencies. Do not manually SHA-pin actions in YAML when they are covered by the lockfile. When a workflow is added or changed, maintainers must regenerate the lockfile with the official extension:
+Behåll läsbara, granskade releasetaggar i workflowens `uses:`-referenser. Workflowens låsfil är källan till de oföränderliga commit-låsningarna, inklusive transitiva action-beroenden. SHA-lås inte actions för hand i YAML när de täcks av låsfilen. När ett workflow läggs till eller ändras ska en maintainer generera om låsfilen med det officiella tillägget:
 
 ```sh
 gh extension install github/gh-actions-lock
@@ -34,4 +34,4 @@ gh actions-lock
 gh actions-lock --verify
 ```
 
-Do not hand-edit `.github/workflows/actions.lock`. Generate it after the repository has been created and authenticated GitHub CLI access is available, then commit it with the workflow changes. The CI workflow automatically runs `gh actions-lock --verify` once the lockfile exists. Keep GitHub's Require lockfile policy inactive until that initial lockfile has been generated and verified.
+Redigera inte `.github/workflows/actions.lock` för hand. Generera den med ett inloggat GitHub CLI och committa den tillsammans med workflow-ändringarna. CI-workflowet kör `gh actions-lock --verify` automatiskt.

@@ -1,26 +1,26 @@
-# Safety model
+# Säkerhetsmodell
 
-The command is intentionally opinionated, but it should not be destructive:
+Kommandot är medvetet bestämt, men det ska inte förstöra något:
 
-- It never uses `git switch -C`, `git reset`, `git clean`, force-push, or branch overwrite operations.
-- It refuses to reuse an existing local or remote branch name.
-- It does not alter the user's real Git index while preparing the plan or running `--dry-run`.
-- It asks for confirmation before committing, pushing, creating a PR, and enabling auto-merge. `--yes` is an explicit opt-out from that prompt.
-- It checks that the staged snapshot still matches the reviewed diff before committing.
-- It stops on the first failed step and reports what has already happened. It does not attempt a speculative rollback that could destroy work.
-- It refuses to run during an in-progress merge, rebase, cherry-pick, or revert.
-- Before an implicit PR, it verifies that the local remote-tracking default branch is present and up to date. It refuses to run from a stale local base branch, or from a non-default branch that already contains commits not present in the default branch. Pass `--base` to make an intentional stacked-PR decision explicit.
-- If the current default branch itself has local commits not yet on the remote, it reports how many will also be included in the PR before asking for confirmation.
-- Auto-merge is enabled by default if the base branch requires status checks or reviews; GitHub remains responsible for evaluating all merge requirements.
+- Det använder aldrig `git switch -C`, `git reset`, `git clean`, force-push eller överskrivning av grenar.
+- Det vägrar att återanvända namnet på en befintlig lokal eller fjärrgren.
+- Det ändrar inte ditt riktiga Git-index när planen tas fram eller vid `--dry-run`.
+- Det ber om bekräftelse före commit, push, skapande av PR och aktivering av auto-merge. `--yes` är ett uttryckligt sätt att välja bort frågan.
+- Det kontrollerar före commit att den stageade ögonblicksbilden fortfarande stämmer med den granskade diffen.
+- Det stannar vid första misslyckade steg och rapporterar vad som redan har hänt. Det försöker inte med någon spekulativ återställning som kan förstöra arbete.
+- Det vägrar att köra under en pågående merge, rebase, cherry-pick eller revert.
+- Före en underförstådd PR kontrolleras att den lokala spårningsgrenen för standardgrenen finns och är aktuell. Verktyget vägrar att köra från en inaktuell lokal basgren, eller från en annan gren än standardgrenen som redan har commits som saknas i standardgrenen. Ange `--base` för att uttryckligen välja en staplad PR.
+- Har standardgrenen själv lokala commits som inte finns på remoten rapporteras hur många som också följer med i PR:en innan du tillfrågas.
+- Auto-merge är aktiverat som standard, men det är fortfarande GitHub som bedömer alla krav för merge.
 
-`git add -A` semantics are intentional: every non-ignored change in the working tree is included in the one commit, including changes that were already staged. Review `git status` before running the command. If you want to split unrelated changes, do that before using `gh kamikaze`.
+Semantiken i `git add -A` är avsiktlig: varje ändring i arbetskatalogen som inte ignoreras tas med i den enda commiten, även ändringar som redan var stageade. Granska `git status` innan du kör kommandot. Vill du dela upp orelaterade ändringar gör du det innan du använder `gh kamikaze`.
 
-### Failure recovery
+### Återhämtning vid fel
 
-The extension does not hide partial progress:
+Tillägget döljer inte att något bara delvis har genomförts:
 
-- If branch creation fails, the current branch and working tree are left alone.
-- If commit fails, the new branch and staged changes remain available for correction.
-- If push fails, the local commit remains on the new branch.
-- If PR creation fails, the pushed branch remains available; retry with `gh pr create --fill-verbose`.
-- If auto-merge setup fails, the PR remains open and its URL is printed in the error.
+- Misslyckas skapandet av grenen lämnas aktuell gren och arbetskatalog orörda.
+- Misslyckas commiten finns den nya grenen och de stageade ändringarna kvar så att du kan rätta.
+- Misslyckas pushen finns den lokala commiten kvar på den nya grenen.
+- Misslyckas skapandet av PR:en finns den pushade grenen kvar; försök igen med `gh pr create --fill-verbose`.
+- Misslyckas auto-merge förblir PR:en öppen och dess URL skrivs ut i felmeddelandet.

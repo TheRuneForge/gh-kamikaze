@@ -1,16 +1,16 @@
-# Install
+# Installera
 
-After a release is published:
+När en release har publicerats:
 
 ```sh
 gh extension install TheRuneForge/gh-kamikaze
 ```
 
-For local development:
+För lokal utveckling:
 
 ```sh
 go build -o gh-kamikaze ./cmd/gh-kamikaze
 gh extension install .
 ```
 
-The local build creates the root executable that GitHub CLI expects for a locally installed precompiled extension. The binary is ignored by Git.
+Det lokala bygget skapar den körbara fil i roten som GitHub CLI väntar sig för ett lokalt installerat förkompilerat tillägg. Binären ignoreras av Git.

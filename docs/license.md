@@ -1,3 +1,3 @@
-# License
+# Licens
 
-MIT. See [LICENSE](https://github.com/TheRuneForge/gh-kamikaze/blob/main/LICENSE).
+MIT. Se [LICENSE](https://github.com/TheRuneForge/gh-kamikaze/blob/main/LICENSE).

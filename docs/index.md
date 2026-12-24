@@ -1,7 +1,7 @@
 # gh-kamikaze
 
-> From uncommitted changes to a pull request with one command. Several opportunities for regret.
+> Från ocommittade ändringar till en pull request med ett kommando. Flera tillfällen till ånger.
 
-`gh-kamikaze` is an independent, third-party GitHub CLI extension (not affiliated with or endorsed by GitHub) that turns the current working tree into a branch, a Conventional Commit, a pushed branch, and a pull request, with squash auto-merge enabled if the base branch requires status checks or reviews.
+`gh-kamikaze` är ett fristående tillägg till GitHub CLI från tredje part (utan koppling till eller godkännande av GitHub) som gör om den aktuella arbetskatalogen till en gren, en Conventional Commit, en pushad gren och en pull request, med squash auto-merge aktiverat om basgrenen kräver statuskontroller eller granskningar.
 
-It is deliberately boring about safety, despite the name.
+Trots namnet är det medvetet tråkigt när det gäller säkerhet.

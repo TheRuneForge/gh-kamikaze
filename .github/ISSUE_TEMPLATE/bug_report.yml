@@ -1,33 +1,33 @@
-name: Bug report
-description: Report incorrect or unsafe behavior.
+name: Buggrapport
+description: Rapportera felaktigt eller osäkert beteende.
 title: "bug: "
 labels: [bug]
 body:
   - type: textarea
     id: summary
     attributes:
-      label: What happened?
-      description: Include the command, output, and the behavior you expected.
+      label: Vad hände?
+      description: Ta med kommandot, utdatan och vad du förväntade dig.
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
-      label: Environment
-      description: Include OS, Git version, GitHub CLI version, and extension version.
+      label: Miljö
+      description: Ange operativsystem samt version av Git, GitHub CLI och tillägget.
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
-      label: Reproduction steps
-      description: Minimal steps to reproduce the issue.
+      label: Så återskapar du felet
+      description: Så få steg som möjligt för att återskapa problemet.
     validations:
       required: true
   - type: checkboxes
     id: safety
     attributes:
-      label: Safety checks
+      label: Säkerhetskontroll
       options:
-        - label: I reviewed the diff and confirmed no secrets or sensitive data were included.
+        - label: Jag har granskat diffen och bekräftat att den inte innehåller hemligheter eller känsliga uppgifter.
           required: true

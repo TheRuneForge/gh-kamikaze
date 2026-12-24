@@ -1,4 +1,4 @@
-# Development
+# Utveckling
 
 ```sh
 make test
@@ -6,17 +6,17 @@ make build
 ./gh-kamikaze --help
 ```
 
-Run the test suite and static analysis:
+Kör testsviten och den statiska analysen:
 
 ```sh
 go test ./...
 go vet ./...
 ```
 
-The Go module dependencies are listed in `go.mod` and locked in `go.sum`.
+Projektet har få externa Go-moduler: `github.com/gofrs/flock`, `golang.org/x/term` och `gopkg.in/yaml.v3` (se `go.mod`).
 
-### Workflow supply-chain policy
+### Policy för leveranskedjan i workflows
 
-Workflow files intentionally use readable release tags rather than duplicating SHA pins in YAML. Once `.github/workflows/actions.lock` is generated, it records the exact commits and transitive action dependencies. GitHub explicitly treats a valid lockfile as satisfying the separate **Require actions to be pinned to a full-length commit SHA** policy for onboarded workflows; the YAML does not need SHA references. This is why the project keeps both policies compatible without forcing bots to rewrite `uses:` lines. See [GitHub's lockfile documentation](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles) and [Contributing](https://github.com/TheRuneForge/gh-kamikaze/blob/main/CONTRIBUTING.md).
+Workflow-filerna använder avsiktligt läsbara releasetaggar i stället för att upprepa SHA-låsningar i YAML. `.github/workflows/actions.lock` anger de exakta commiterna och transitiva action-beroendena. GitHub räknar uttryckligen en giltig låsfil som att den separata policyn **Require actions to be pinned to a full-length commit SHA** är uppfylld för anslutna workflows; YAML-filerna behöver inga SHA-referenser. Därför går båda policyerna att kombinera utan att botar måste skriva om `uses:`-raderna. Se [GitHubs dokumentation om låsfiler](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles) och [Bidra](https://github.com/TheRuneForge/gh-kamikaze/blob/main/CONTRIBUTING.md).
 
-The lockfile is intentionally generated during authenticated repository bootstrap with the official `gh actions-lock` extension, never hand-written. CI automatically verifies it once present. Keep GitHub's Require lockfile policy inactive until the initial lockfile has been generated and verified.
+Låsfilen skapas med det officiella tillägget `gh actions-lock` och skrivs aldrig för hand. CI verifierar den automatiskt.

@@ -22,9 +22,9 @@ gh-kamikaze är en fristående GitHub CLI-extension som skapar en Conventional C
 | `Makefile` | Lokala mål för build, test, vet, clean och install-local. |
 | `docs/`, `zensical.toml` | Dokumentation och navigation. |
 | `requirements-docs.txt` | Låsta dokumentationsberoenden. |
-| `renovate.json` | Renovate-konfiguration. |
+| `.github/renovate.json` | Renovate-konfiguration. |
 | `CHANGELOG.md` | Underhålls för hand. Release-please används inte i det här repositoryt. |
-| `.github/` | CI, dokumentation, release (tagg `v*`) och Actions Lock. |
+| `.github/` | CI, dokumentation, fynd till issues, release (tagg `v*`) och Actions Lock. |
 
 ## Lokala kontroller
 
@@ -88,5 +88,9 @@ CI installerar Go med `actions/setup-go` enligt `go.mod`. Dokumentationsjobbet i
 
 - Releaser skapas när en `v*`-tagg pushas. Release-workflowen bygger binärerna och bifogar en miljöpost (`release-environment.txt`).
 - `CHANGELOG.md` underhålls för hand. Release-please används inte i det här repositoryt.
-- Beroenden uppdateras av både Renovate (`renovate.json`) och Dependabot (`gomod`, `github-actions`, `pip`).
+- Beroenden uppdateras av både Renovate (`.github/renovate.json`) och Dependabot (`gomod`, `github-actions`, `pip`).
 - `.github/workflows/actions.lock` skapas av `gh actions-lock` och redigeras inte för hand.
+
+## Fynd till issues
+
+`.github/workflows/fynd-till-issues.yml` skapar dagligen issues av fynd från code scanning, Dependabot och code quality.
