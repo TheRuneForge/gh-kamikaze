@@ -1,15 +1,15 @@
-# Requirements
+# Krav
 
-- Git 2.23 or newer (`git switch` is used).
-- GitHub CLI (`gh`) authenticated for the target repository (`gh auth status` is checked before any write operation).
-- A Git repository with at least one commit and a pushable remote (defaults to `origin`).
+- Git 2.23 eller nyare (`git switch` används).
+- GitHub CLI (`gh`) inloggat för målrepositoryt (`gh auth status` kontrolleras före varje skrivande åtgärd).
+- Ett Git-repository med minst en commit och en remote som går att pusha till (förvalet är `origin`).
 
-By default, commit-message generation is deterministic and local. It uses changed file names to produce a conservative Conventional Commit subject; it does not attempt to infer implementation details from source code. It works offline and does not require Claude Code. For an AI-generated message, install and authenticate Claude Code, then opt in explicitly with `--ai`. When enabled, the diff is passed to the local `claude` process through standard input and is subject to that CLI's configuration and data-handling terms. **Review the diff before using `--ai` if it may contain secrets or sensitive data.**
+Som standard skapas commit-meddelandet deterministiskt och lokalt. De ändrade filernas namn används för en försiktig Conventional Commit-ämnesrad; verktyget försöker inte dra slutsatser om implementationen från källkoden. Det fungerar utan nätverk och kräver inte Claude Code. Vill du ha ett AI-genererat meddelande installerar och loggar du in i Claude Code och väljer det uttryckligen med `--ai`. Då skickas diffen till den lokala processen `claude` via standard input och omfattas av det CLI:ts konfiguration och villkor för datahantering. **Granska diffen innan du använder `--ai` om den kan innehålla hemligheter eller känsliga uppgifter.**
 
-You can also provide a message yourself:
+Du kan också ange meddelandet själv:
 
 ```sh
 gh kamikaze --message "fix(auth): reject expired refresh tokens"
 ```
 
-The message must follow Conventional Commits. The subject is limited to 72 characters and body lines to 100 characters.
+Meddelandet måste följa Conventional Commits. Ämnesraden får vara högst 72 tecken och raderna i brödtexten högst 100.

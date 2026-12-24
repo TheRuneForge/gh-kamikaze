@@ -1,22 +1,22 @@
-# What it does
+# Vad det gör
 
-Run this from the root of a Git repository:
+Kör detta från roten av ett Git-repository:
 
 ```sh
 gh kamikaze
 ```
 
-By default it:
+Som standard gör verktyget följande:
 
-1. Inspects the current repository, branch, remote, and default PR base.
-2. Builds a temporary Git index to inspect **all staged, unstaged, and untracked non-ignored changes** without changing your real index.
-3. Generates a conservative Conventional Commit message locally from changed file paths. No AI service, network request, or extra executable is used.
-4. Derives a branch name such as `kamikaze/verify-workflow-lockfiles` from the commit subject.
-5. Shows the proposed operation and asks for confirmation.
-6. Creates the branch without resetting or overwriting an existing branch.
-7. Stages the complete working tree and verifies it has not changed since the plan was prepared.
-8. Creates one commit and pushes the branch to the selected remote.
-9. Creates a PR using `gh pr create --fill-verbose`, so the title and description are populated from the commit subject and body.
-10. Enables GitHub-native squash auto-merge using `gh pr merge --squash --auto`.
+1. Undersöker aktuellt repository, gren, remote och förvald basgren för PR:en.
+2. Bygger ett tillfälligt Git-index för att granska **alla stageade, ostageade och ospårade ändringar som inte ignoreras**, utan att ändra ditt riktiga index.
+3. Skapar ett försiktigt Conventional Commit-meddelande lokalt utifrån de ändrade filernas sökvägar. Ingen AI-tjänst, nätverksförfrågan eller extra programfil används.
+4. Härleder ett grennamn som `kamikaze/verify-workflow-lockfiles` från commitens ämnesrad.
+5. Visar den föreslagna åtgärden och ber om bekräftelse.
+6. Skapar grenen utan att återställa eller skriva över en befintlig gren.
+7. Stagear hela arbetskatalogen och kontrollerar att den inte har ändrats sedan planen togs fram.
+8. Skapar en commit och pushar grenen till vald remote.
+9. Skapar en PR med `gh pr create --fill-verbose`, så att titel och beskrivning fylls i från commitens ämnesrad och brödtext.
+10. Aktiverar GitHubs egen squash auto-merge med `gh pr merge --squash --auto`.
 
-GitHub still enforces the repository's required reviews, status checks, and rulesets. Enabling auto-merge does **not** bypass them. The repository must permit auto-merge and squash merging; if it does not, the PR is still created and the extension reports the auto-merge failure.
+GitHub tillämpar fortfarande repositoryts obligatoriska granskningar, statuskontroller och rulesets. Det här repositoryt använder ingen merge-kö. Att aktivera auto-merge går **inte** förbi dem. Repositoryt måste tillåta auto-merge och squash-merge; gör det inte det skapas PR:en ändå och tillägget rapporterar att auto-merge misslyckades.
