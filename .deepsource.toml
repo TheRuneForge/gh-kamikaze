@@ -1,0 +1,17 @@
+# DeepSource läser filen från standardgrenen och avbryter analysen om den saknas.
+version = 1
+
+[[analyzers]]
+name = "go"
+
+  [analyzers.meta]
+  import_root = "github.com/TheRuneForge/gh-kamikaze"
+
+[[analyzers]]
+name = "shell"
+
+  [analyzers.meta]
+  dialect = "bash"
+
+[[analyzers]]
+name = "secrets"
