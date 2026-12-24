@@ -1,3 +1,3 @@
-# Release environment record
+# Underlag om releasemiljön
 
-Every CI run uploads an `environment-record` artifact containing the runner image, operating system, tool versions, Git commit and installed Debian package inventory. The release workflow attaches the same `release-environment.txt` record to each published GitHub Release. See [Release and build records](https://github.com/TheRuneForge/gh-kamikaze/blob/main/docs/RELEASES.md) for the contents and retention details.
+Varje CI-körning laddar upp artefakten `environment-record` med runner-avbild, operativsystem, verktygsversioner, Git-commit och en förteckning över installerade Debian-paket. Releaseworkflowet bifogar samma fil `release-environment.txt` till varje publicerad GitHub-release. Mer om innehåll och lagringstid finns i [Release- och byggunderlag](RELEASES.md).
