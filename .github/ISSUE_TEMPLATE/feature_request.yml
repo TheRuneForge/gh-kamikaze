@@ -1,5 +1,5 @@
-name: Feature request
-description: Suggest an improvement to the workflow.
+name: Funktionsönskemål
+description: Föreslå en förbättring av arbetsflödet.
 title: "feat: "
 labels: [enhancement]
 body:
@@ -7,19 +7,19 @@ body:
     id: problem
     attributes:
       label: Problem
-      description: What are you trying to accomplish that is difficult today?
+      description: Vad försöker du göra som är svårt i dag?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed behavior
-      description: Describe the desired behavior and any relevant flags or defaults.
+      label: Föreslaget beteende
+      description: Beskriv önskat beteende och eventuella flaggor eller förval.
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives considered
+      label: Alternativ du har övervägt
     validations:
       required: false

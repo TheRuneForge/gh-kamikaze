@@ -1,32 +1,23 @@
-# Release and build records
+# Release- och byggunderlag
 
-Each GitHub Actions run records the environment used to test or build the project.
+Varje körning i GitHub Actions registrerar miljön som användes för att testa eller bygga projektet.
 
-## CI runs
+## CI-körningar
 
-The CI workflow creates `release-environment.txt` and uploads it as the
-`environment-record` artifact. CI artifacts are retained for 14 days for
-short-term inspection of a particular run.
+CI-workflowet skapar `release-environment.txt` och laddar upp den som artefakten `environment-record`. CI-artefakter sparas i 14 dagar så att en enskild körning kan undersökas på kort sikt.
 
-## Published releases
+## Publicerade releaser
 
-When a `v*` tag is pushed, the Release workflow records the environment
-before compiling the extension. It attaches `release-environment.txt`
-to the GitHub Release alongside the precompiled binaries.
+När en `v*`-tagg pushas registrerar release-workflowet miljön innan tillägget kompileras. Det bifogar `release-environment.txt` till GitHub-releasen tillsammans med de förkompilerade binärerna.
 
-The record includes:
+Underlaget innehåller:
 
-- UTC timestamp, repository, full commit SHA, ref, workflow and run identifiers
-- GitHub-hosted runner OS, architecture and image identifiers when exposed
-- operating-system release information and kernel details
-- versions of relevant tools installed on the runner
-- the installed Debian package inventory and its package count
+- UTC-tidsstämpel, repository, fullständig commit-SHA, ref samt identifierare för workflow och körning
+- operativsystem, arkitektur och avbildsidentifierare för GitHubs runner när de finns tillgängliga
+- uppgifter om operativsystemets utgåva och kärna
+- versioner av relevanta verktyg på runnern
+- en förteckning över installerade Debian-paket och antalet paket
 
-The record captures the environment actually used rather than pinning the
-hosted runner image or every preinstalled tool version in workflow
-configuration. GitHub-hosted runner images change over time, so this record
-improves traceability but does not by itself guarantee a byte-for-byte
-reproducible rebuild.
+Underlaget registrerar miljön som faktiskt användes i stället för att låsa runner-avbilden eller varje förinstallerad verktygsversion i workflow-konfigurationen. GitHubs runner-avbilder ändras med tiden, så underlaget förbättrar spårbarheten men garanterar inte i sig ett bit för bit reproducerbart bygge.
 
-The report contains environment metadata only. It does not dump environment
-variables or GitHub secrets.
+Rapporten innehåller bara metadata om miljön. Den skriver inte ut miljövariabler eller GitHub-hemligheter.
