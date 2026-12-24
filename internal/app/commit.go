@@ -127,7 +127,8 @@ func describePaths(paths []string) string {
 }
 
 func generateAICommitMessage(ctx context.Context, diff string) (string, error) {
-	if _, err := exec.LookPath("claude"); err != nil {
+	claude, err := exec.LookPath("claude")
+	if err != nil {
 		return "", errors.New("cannot find the Claude Code CLI; install `claude`, or omit --ai to use local generation")
 	}
 	prompt := `Generate a high-quality Git commit message from the diff provided on standard input.
@@ -151,7 +152,7 @@ Requirements:
 		return "", fmt.Errorf("create isolated directory for Claude: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
-	cmd := exec.CommandContext(cmdCtx, "claude", "-p", prompt,
+	cmd := exec.CommandContext(cmdCtx, claude, "-p", prompt,
 		"--tools", "", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence")
 	cmd.Dir = workDir
 	cmd.Env = mergedEnv(map[string]string{"CLAUDE_CODE_DISABLE_ATTACHMENTS": "1"})

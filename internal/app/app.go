@@ -17,6 +17,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Argument till git för att räkna commits.
+const (
+	revList   = "rev-list"
+	countFlag = "--count"
+)
+
 // Options controls one complete working-tree-to-pull-request run.
 type Options struct {
 	Profile            string
@@ -237,7 +243,7 @@ func getRemoteBranchSHA(ctx context.Context, root, remote, base string) (string,
 
 func validateTrackingBase(ctx context.Context, root, remote, base, branchNow string, explicitBase bool, remoteSHA string) (int, error) {
 	if explicitBase {
-		aheadText, err := gitOutput(ctx, root, nil, "rev-list", "--count", remoteSHA+"..HEAD")
+		aheadText, err := gitOutput(ctx, root, nil, revList, countFlag, remoteSHA+"..HEAD")
 		if err != nil {
 			return 0, fmt.Errorf("list commits not in %s/%s; run git fetch %s %s first: %w", remote, base, remote, base, err)
 		}
@@ -251,13 +257,13 @@ func validateTrackingBase(ctx context.Context, root, remote, base, branchNow str
 	if strings.TrimSpace(localSHA) != remoteSHA {
 		return 0, fmt.Errorf("remote-tracking branch %s/%s is stale; run git fetch %s %s before gh kamikaze", remote, base, remote, base)
 	}
-	aheadText, err := gitOutput(ctx, root, nil, "rev-list", "--count", tracking+"..HEAD")
+	aheadText, err := gitOutput(ctx, root, nil, revList, countFlag, tracking+"..HEAD")
 	if err != nil {
 		return 0, fmt.Errorf("compare current branch with default branch: %w", err)
 	}
 	ahead := parseCount(aheadText)
 	if branchNow == base {
-		behindText, err := gitOutput(ctx, root, nil, "rev-list", "--count", "HEAD.."+tracking)
+		behindText, err := gitOutput(ctx, root, nil, revList, countFlag, "HEAD.."+tracking)
 		if err != nil {
 			return 0, fmt.Errorf("compare local default branch with remote: %w", err)
 		}
