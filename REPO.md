@@ -93,4 +93,4 @@ CI installerar Go med `actions/setup-go` enligt `go.mod`. Dokumentationsjobbet i
 
 ## Fynd till issues
 
-`.github/workflows/fynd-till-issues.yml` skapar dagligen issues av fynd från code scanning, Dependabot och code quality.
+`.github/workflows/fynd-till-issues.yml` skapar dagligen issues av fynd från code scanning, Dependabot och code quality. Issuen har bara källa, nummer och länk, eftersom repot är publikt.
