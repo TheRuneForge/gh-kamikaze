@@ -12,7 +12,6 @@ permissions:
 jobs:
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    name: Test and build
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -23,7 +22,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Check Go formatting
+      - name: Check formatting
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then
@@ -43,7 +42,7 @@ jobs:
       - name: Record build environment
         run: bash scripts/release-environment.sh
 
-      - name: Test
+      - name: Run tests
         run: go test -race ./...
 
       - name: Vet
